@@ -20,8 +20,11 @@ export const msalConfig = {
   cache: {
     cacheLocation: "sessionStorage",
   },
+  system: {
+    popupBridgeTimeout: 300000,
+  },
 };
 
 export const loginRequest = {
-  scopes: ["User.Read"],
+  scopes: ["User.Read", "GroupMember.Read.All"],
 };

@@ -12,7 +12,7 @@ const MSAL = {
   user_cancelled: "Sign-in cancelled (popup closed).",
   popup_window_error: "Popup blocked by the browser: allow popups for localhost:5173.",
   interaction_in_progress: "A sign-in is already in progress.",
-  timed_out: "No answer from the sign-in popup: check that redirect.html is served.",
+  timed_out: "The sign-in popup took too long (limit: 5 minutes). Try again.",
   uninitialized_public_client_application: "MSAL used before initialize().",
 };
 
