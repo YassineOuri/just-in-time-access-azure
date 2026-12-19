@@ -7,6 +7,8 @@ import { describeError } from "./auth/errors";
 import { logResult } from "./auth/logResult";
 import { getMyGroups } from "./auth/graph";
 import { callApi } from "./auth/api";
+import { ROLES } from "./auth/roles";
+import AccessPicker from "./components/AccessPicker.vue";
 
 const result = ref(null);
 const groups = ref([]);
@@ -14,6 +16,9 @@ const groupsError = ref(null);
 const error = ref(null);
 const pending = ref(false);
 const signingIn = ref(false);
+const apiRoles = ref([]);
+
+const canRequest = computed(() => apiRoles.value.includes(ROLES.REQUESTER));
 
 const name = computed(() => result.value?.account?.name ?? "");
 const username = computed(() => result.value?.account?.username ?? "");
@@ -25,7 +30,10 @@ async function onSignedIn(authResult) {
   result.value = authResult;
   logResult(authResult);
   callApi("/api/me", authResult.account)
-    .then((me) => console.info("GET /api/me", me))
+    .then((me) => {
+      apiRoles.value = me.roles;
+      console.info("GET /api/me", me);
+    })
     .catch((e) => console.warn("GET /api/me failed:", e.message));
   groupsError.value = null;
   try {
@@ -62,6 +70,7 @@ async function signOut() {
     await msal.clearCache({ account: msal.getActiveAccount() });
     result.value = null;
     groups.value = [];
+    apiRoles.value = [];
   } catch (e) {
     error.value = describeError(e);
   } finally {
@@ -87,7 +96,7 @@ onMounted(async () => {
 
 <template>
   <main class="page">
-    <section class="card">
+    <section class="card" :class="{ wide: result }">
       <header class="brand">
         <div class="logo" aria-hidden="true">
           <svg viewBox="0 0 24 24"><path d="M12 2 4 5v6c0 5 3.4 9.4 8 11 4.6-1.6 8-6 8-11V5l-8-3Z" /></svg>
@@ -115,6 +124,8 @@ onMounted(async () => {
           </ul>
           <p v-else class="muted">No groups</p>
         </div>
+
+        <AccessPicker v-if="canRequest" :account="result.account" />
 
         <button class="btn btn-secondary" :disabled="pending" @click="signOut">Sign out</button>
       </template>

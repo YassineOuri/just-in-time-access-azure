@@ -52,6 +52,15 @@ No client secret is needed: a browser app is a public client.
 
 The permission name must match the scope requested in `client/src/auth/msalConfig.js`. `Group.Read.All` is a different, broader permission: granting it does not satisfy a request for `GroupMember.Read.All`. Without admin consent, sign-in shows an "Admin approval required" screen (`AADSTS65001`).
 
+## Azure access for the API
+
+The subscription / resource group / resource endpoints call Azure Resource Manager as the **app**, not as the user: users request access precisely because they cannot see these resources yet. The identity comes from `DefaultAzureCredential`:
+
+- **Locally**: your Azure CLI login (`az login`), or a service principal through `AZURE_TENANT_ID` / `AZURE_CLIENT_ID` / `AZURE_CLIENT_SECRET` in `local.settings.json`
+- **In Azure**: the Function App's managed identity
+
+The API lists every **enabled subscription that identity can read**, then their resource groups and resources. No subscription is configured in settings: Azure RBAC is the configuration. Give the identity **Reader** on each subscription JIT should cover (or once on a management group to cover all subscriptions under it); remove it to take a subscription out.
+
 ## Setup
 
 Two terminals.
@@ -89,6 +98,8 @@ The client port is fixed (`strictPort`) because it is part of the registered red
 | `src/App.vue` | Sign in (`loginPopup`), session restore on load (`acquireTokenSilent`), sign out of the app only (`clearCache`) |
 | `src/auth/graph.js` | Reads the user's groups from Microsoft Graph (`GET /me/memberOf`) |
 | `src/auth/api.js` | Gets a token for the API (`access_as_user`) and calls it |
+| `src/components/AccessPicker.vue` | Subscription → resource group → service selects, each loaded from the API when the previous one is chosen |
+| `src/auth/roles.js` | API role names; the picker is shown only with `JIT.requester` (from `GET /api/me`); the API enforces it anyway |
 | `src/auth/logResult.js` | Dev only: logs the result and decoded claims as console tables |
 | `src/auth/jwt.js`, `src/auth/claims.js` | JWT payload decoding and claim descriptions |
 | `src/auth/errors.js` | Readable messages for common MSAL and AADSTS errors |
@@ -104,8 +115,13 @@ Sign out clears this app's token cache only; the Microsoft session stays active,
 | `src/auth/authorized.js` | Wraps every handler: 401 if the token is invalid, 403 if the endpoint's required role is missing |
 | `src/auth/roles.js` | App role names (defined on `just-in-time-api` → App roles) |
 | `src/functions/me.js` | `GET /api/me`: returns the validated user's `oid`, `tid`, `roles` and scopes (any signed-in user) |
+| `src/azure/arm.js` | Azure Resource Manager calls with the app's identity (`DefaultAzureCredential`): subscriptions, resource groups, resources |
+| `src/functions/subscriptions.js` | `GET /api/subscriptions`, `GET /api/subscriptions/{id}/resource-groups`, `GET /api/subscriptions/{id}/resource-groups/{name}/resources`; require `JIT.requester` |
+| `src/http/validate.js` | Route parameter validation (subscription GUID, resource group name rules) → 400 |
+| `src/http/armResponse.js` | Maps Azure errors: 403/404 → 404 (no existence leak), others → 502 |
 | `src/functions/requests.js` | `POST /api/requests`: requires `JIT.requester`; placeholder, returns 202 |
 | `test/verifyToken.test.js` | Token validation tests with locally signed tokens (`npm test`) |
+| `test/validate.test.js`, `test/armResponse.test.js` | Parameter validation and Azure error mapping |
 | `test/authorized.test.js` | 401 / 403 / allowed cases of the `authorized` wrapper |
 
 Functions use `authLevel: "anonymous"` (no function keys): every endpoint authenticates with the Bearer token instead.

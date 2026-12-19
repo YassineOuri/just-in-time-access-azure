@@ -52,6 +52,8 @@ body { margin: 0; background: var(--bg); }
   gap: 20px;
 }
 
+.card.wide { max-width: 520px; }
+
 .brand { display: flex; align-items: center; gap: 12px; }
 .brand h1 { font-size: 1.25rem; font-weight: 600; margin: 0; }
 .logo {
@@ -140,3 +142,18 @@ body { margin: 0; background: var(--bg); }
   color: var(--danger);
   font-size: 0.9rem;
 }
+
+.picker { display: flex; flex-direction: column; gap: 12px; padding-top: 16px; border-top: 1px solid var(--border); }
+.picker .label { margin-bottom: 0; }
+.field { display: flex; flex-direction: column; gap: 4px; font-size: 0.85rem; font-weight: 600; }
+.field select {
+  font: inherit;
+  font-weight: 400;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--text);
+  width: 100%;
+}
+.field select:disabled { opacity: 0.6; }
