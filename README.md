@@ -25,7 +25,8 @@ Two registrations: one for the SPA (client), one for the API. The API registrati
 2. **Manifest**: `api.requestedAccessTokenVersion` → `2`
 3. **Expose an API**: Application ID URI `api://<api-client-id>`, scope `access_as_user` (Admins and users)
 4. **Expose an API** → **Authorized client applications**: add the SPA's client ID with the `access_as_user` scope
-5. Copy the Application (client) ID → `API_CLIENT_ID` (api) and `VITE_API_CLIENT_ID` (client)
+5. **App roles**: create `JIT.Requester` (allowed member types: Users/Groups), then assign it in **Enterprise applications** → `just-in-time-api` → **Users and groups** (assigning groups needs Entra ID P1/P2; otherwise assign users)
+6. Copy the Application (client) ID → `API_CLIENT_ID` (api) and `VITE_API_CLIENT_ID` (client)
 
 ### 2. SPA: `just-in-time-app`
 
@@ -100,8 +101,12 @@ Sign out clears this app's token cache only; the Microsoft session stays active,
 | File | Role |
 |---|---|
 | `src/auth/verifyToken.js` | Validates the Bearer token: Entra signature (JWKS), issuer (tenant, v2), audience (`API_CLIENT_ID`), expiry, `access_as_user` scope |
-| `src/functions/me.js` | `GET /api/me`: returns the validated user's `oid`, `tid`, `roles` and scopes; 401 otherwise |
+| `src/auth/authorized.js` | Wraps every handler: 401 if the token is invalid, 403 if the endpoint's required role is missing |
+| `src/auth/roles.js` | App role names (defined on `just-in-time-api` → App roles) |
+| `src/functions/me.js` | `GET /api/me`: returns the validated user's `oid`, `tid`, `roles` and scopes (any signed-in user) |
+| `src/functions/requests.js` | `POST /api/requests`: requires `JIT.Requester`; placeholder, returns 202 |
 | `test/verifyToken.test.js` | Token validation tests with locally signed tokens (`npm test`) |
+| `test/authorized.test.js` | 401 / 403 / allowed cases of the `authorized` wrapper |
 
 Functions use `authLevel: "anonymous"` (no function keys): every endpoint authenticates with the Bearer token instead.
 
