@@ -1,3 +1,3 @@
 export const ROLES = {
-  REQUESTER: "JIT.Requester",
+  REQUESTER: "JIT.requester",
 };
