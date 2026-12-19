@@ -6,6 +6,7 @@ import { loginRequest } from "./auth/msalConfig";
 import { describeError } from "./auth/errors";
 import { logResult } from "./auth/logResult";
 import { getMyGroups } from "./auth/graph";
+import { callApi } from "./auth/api";
 
 const result = ref(null);
 const groups = ref([]);
@@ -23,6 +24,9 @@ const initials = computed(() =>
 async function onSignedIn(authResult) {
   result.value = authResult;
   logResult(authResult);
+  callApi("/api/me", authResult.account)
+    .then((me) => console.info("GET /api/me", me))
+    .catch((e) => console.warn("GET /api/me failed:", e.message));
   groupsError.value = null;
   try {
     groups.value = await getMyGroups(authResult.account);

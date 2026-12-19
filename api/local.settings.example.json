@@ -1,0 +1,12 @@
+{
+  "IsEncrypted": false,
+  "Values": {
+    "AzureWebJobsStorage": "",
+    "FUNCTIONS_WORKER_RUNTIME": "node",
+    "TENANT_ID": "your-tenant-id",
+    "API_CLIENT_ID": "your-api-client-id"
+  },
+  "Host": {
+    "LocalHttpPort": 7071
+  }
+}
