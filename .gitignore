@@ -4,3 +4,7 @@ dist
 *.local
 LEARNING.md
 plan
+infra/.terraform/
+infra/*.tfstate
+infra/*.tfstate.*
+infra/*.tfvars

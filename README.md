@@ -128,6 +128,24 @@ Functions use `authLevel: "anonymous"` (no function keys): every endpoint authen
 
 Look up any Entra error: `https://login.microsoftonline.com/error?code=<number>`.
 
+## Infrastructure (Terraform)
+
+`infra/` creates the API's Azure resources: resource group, storage account, Flex Consumption plan (`FC1`, pay per execution), Linux Node 22 Function App with a system-assigned managed identity, and the identity's **Reader** role on the subscription. The code is deployed separately.
+
+```bash
+cd infra
+cp terraform.tfvars.example terraform.tfvars   # fill subscription_id, tenant_id, api_client_id
+terraform init
+terraform plan
+terraform apply
+
+cd ../api
+npm ci --omit=dev
+func azure functionapp publish $(terraform -chdir=../infra output -raw function_app_name)
+```
+
+`terraform.tfstate` and `terraform.tfvars` are gitignored: the state holds secrets (storage keys) in plain text.
+
 ## Build
 
 ```bash
