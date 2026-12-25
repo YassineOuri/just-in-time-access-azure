@@ -120,9 +120,15 @@ Sign out clears this app's token cache only; the Microsoft session stays active,
 | `src/functions/subscriptions.js` | `GET /api/subscriptions`, `GET /api/subscriptions/{id}/resource-groups`, `GET /api/subscriptions/{id}/resource-groups/{name}/resources`; require `JIT.requester` |
 | `src/http/validate.js` | Route parameter validation (subscription GUID, resource group name rules) → 400 |
 | `src/http/armResponse.js` | Maps Azure errors: 403/404 → 404 (no existence leak), others → 502 |
-| `src/functions/requests.js` | `POST /api/requests`: requires `JIT.requester`; placeholder, returns 202 |
+| `src/jit/assignableRoles.js` | Allow-list of Azure roles users may request, with a maximum duration each (must match `infra/role_assignments.tf` locals) |
+| `src/functions/assignableRoles.js` | `GET /api/assignable-roles`: the allow-list, for the client form; requires `JIT.requester` |
+| `src/jit/validateRequest.js` | Request body validation: allowed fields, scope inside the selected resource group, role in the allow-list, hours, justification |
+| `src/jit/handleAccessRequest.js` | Creates the time-bound assignment for the token's user; 201 / 400 / 404 / 409 / 502 |
+| `src/azure/roleAssignments.js` | Creates the Azure role assignment, expiry stored in its description (`jit:v1;expiresAt=…;requestedBy=…`) |
+| `src/functions/requests.js` | `POST /api/requests`: requires `JIT.requester`; body `{ subscriptionId, resourceGroup, resourceId?, roleId, hours, justification }` |
 | `test/verifyToken.test.js` | Token validation tests with locally signed tokens (`npm test`) |
 | `test/validate.test.js`, `test/armResponse.test.js` | Parameter validation and Azure error mapping |
+| `test/validateRequest.test.js`, `test/handleAccessRequest.test.js`, `test/roleAssignments.test.js` | Request validation, assignment flow and error mapping, description format |
 | `test/authorized.test.js` | 401 / 403 / allowed cases of the `authorized` wrapper |
 
 Functions use `authLevel: "anonymous"` (no function keys): every endpoint authenticates with the Bearer token instead.
@@ -155,3 +161,7 @@ The Function App and storage account names are fixed (`function_app_name`, `stor
 cd client && npm run build   # outputs client/dist/ (index.html + redirect.html)
 cd api && npm test
 ```
+
+## Access expiry
+
+There is no PIM (it requires Entra ID P2). Assignments are normal Azure role assignments whose description holds the expiry. A cleanup job (not built yet) will delete expired assignments that carry the `jit:` marker, and only those. Until it exists, remove test assignments manually (resource → Access control (IAM)).

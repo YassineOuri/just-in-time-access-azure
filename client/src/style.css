@@ -9,6 +9,7 @@
   --ok: #107c41;
   --danger-bg: #fdf3f4;
   --danger: #b10e1c;
+  --ok-bg: #f1faf4;
   font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
   color: var(--text);
   background: var(--bg);
@@ -26,6 +27,7 @@
     --ok: #54b054;
     --danger-bg: #3a1d20;
     --danger: #f1707b;
+    --ok-bg: #16301f;
   }
 }
 
@@ -146,7 +148,9 @@ body { margin: 0; background: var(--bg); }
 .picker { display: flex; flex-direction: column; gap: 12px; padding-top: 16px; border-top: 1px solid var(--border); }
 .picker .label { margin-bottom: 0; }
 .field { display: flex; flex-direction: column; gap: 4px; font-size: 0.85rem; font-weight: 600; }
-.field select {
+.field select,
+.field input,
+.field textarea {
   font: inherit;
   font-weight: 400;
   padding: 8px 10px;
@@ -156,4 +160,18 @@ body { margin: 0; background: var(--bg); }
   color: var(--text);
   width: 100%;
 }
-.field select:disabled { opacity: 0.6; }
+.field select:disabled,
+.field input:disabled { opacity: 0.6; }
+.field textarea { resize: vertical; }
+.field [aria-invalid="true"] { border-color: var(--danger); }
+.field .field-error { color: var(--danger); }
+.field small { font-weight: 400; font-size: 0.8rem; }
+
+.success {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 6px;
+  background: var(--ok-bg);
+  color: var(--ok);
+  font-size: 0.9rem;
+}

@@ -54,14 +54,6 @@ resource "azurerm_function_app_flex_consumption" "api" {
   }
 }
 
-data "azurerm_subscription" "current" {}
-
-resource "azurerm_role_assignment" "api_reader" {
-  scope                = data.azurerm_subscription.current.id
-  role_definition_name = "Reader"
-  principal_id         = azurerm_function_app_flex_consumption.api.identity[0].principal_id
-}
-
 output "function_app_name" {
   value = azurerm_function_app_flex_consumption.api.name
 }

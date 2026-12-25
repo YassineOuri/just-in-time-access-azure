@@ -1,5 +1,5 @@
 <script setup>
-import { onMounted, ref, watch } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { callApi } from "../auth/api";
 import { resourceTypeLabel } from "../azure/resourceTypes";
 
@@ -13,6 +13,50 @@ const resourceGroup = ref("");
 const resourceId = ref("");
 const loading = ref("");
 const error = ref(null);
+
+const JUSTIFICATION_MIN = 10;
+const JUSTIFICATION_MAX = 500;
+const SUBMIT_ERRORS = {
+  400: "The request was rejected: check the fields.",
+  403: "You are not allowed to request access.",
+  404: "This resource no longer exists.",
+  409: "You already have this role on this scope.",
+};
+
+const assignableRoles = ref([]);
+const roleId = ref("");
+const hours = ref(1);
+const justification = ref("");
+const submitting = ref(false);
+const submitResult = ref(null);
+const submitError = ref(null);
+
+const selectedRole = computed(() => assignableRoles.value.find((role) => role.id === roleId.value));
+const maxHours = computed(() => selectedRole.value?.maxHours ?? 1);
+const justificationLength = computed(() => justification.value.trim().length);
+const showErrors = ref(false);
+const serverFieldErrors = ref([]);
+
+const fieldErrors = computed(() => {
+  const errors = {};
+  if (!subscriptionId.value) errors.subscriptionId = "Select a subscription.";
+  else if (!resourceGroup.value) errors.resourceGroup = "Select a resource group.";
+  if (!selectedRole.value) errors.roleId = "Select a role.";
+  if (!Number.isInteger(hours.value) || hours.value < 1) {
+    errors.hours = "Enter a whole number of hours (1 or more).";
+  } else if (selectedRole.value && hours.value > maxHours.value) {
+    errors.hours = `${selectedRole.value.name} can be requested for ${maxHours.value} h at most.`;
+  }
+  if (justificationLength.value < JUSTIFICATION_MIN) {
+    errors.justification = `At least ${JUSTIFICATION_MIN} characters (${justificationLength.value}/${JUSTIFICATION_MIN}).`;
+  } else if (justificationLength.value > JUSTIFICATION_MAX) {
+    errors.justification = `At most ${JUSTIFICATION_MAX} characters.`;
+  }
+  for (const field of serverFieldErrors.value) errors[field] ??= "Rejected by the server.";
+  return errors;
+});
+
+const errorFor = (field) => (showErrors.value ? fieldErrors.value[field] : "");
 
 async function fetchList(what, path) {
   loading.value = what;
@@ -33,12 +77,61 @@ const segment = encodeURIComponent;
 function placeholder(what, parentSelected, items) {
   if (loading.value === what) return "Loading…";
   if (!parentSelected) return "—";
-  return items.length ? `Select ${what === "resources" ? "a service" : `a ${what.slice(0, -1)}`}` : `No ${what}`;
+  if (what === "resources") return "Whole resource group";
+  return items.length ? `Select a ${what.slice(0, -1)}` : `No ${what}`;
 }
 
 onMounted(async () => {
-  subscriptions.value = await fetchList("subscriptions", "/api/subscriptions");
+  const [subscriptionList, roles] = await Promise.all([
+    fetchList("subscriptions", "/api/subscriptions"),
+    fetchList("roles", "/api/assignable-roles"),
+  ]);
+  subscriptions.value = subscriptionList;
+  assignableRoles.value = roles;
 });
+
+watch(maxHours, (max) => {
+  if (hours.value > max) hours.value = max;
+});
+
+watch([subscriptionId, resourceGroup, resourceId, roleId], () => {
+  submitResult.value = null;
+  submitError.value = null;
+});
+
+watch([subscriptionId, resourceGroup, resourceId, roleId, hours, justification], () => {
+  serverFieldErrors.value = [];
+});
+
+async function submit() {
+  showErrors.value = true;
+  if (Object.keys(fieldErrors.value).length) return;
+  submitting.value = true;
+  submitResult.value = null;
+  submitError.value = null;
+  try {
+    submitResult.value = await callApi("/api/requests", props.account, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        subscriptionId: subscriptionId.value,
+        resourceGroup: resourceGroup.value,
+        ...(resourceId.value && { resourceId: resourceId.value }),
+        roleId: roleId.value,
+        hours: hours.value,
+        justification: justification.value.trim(),
+      }),
+    });
+    justification.value = "";
+    showErrors.value = false;
+  } catch (e) {
+    if (e.status === 400) serverFieldErrors.value = e.body?.fields ?? [];
+    submitError.value = SUBMIT_ERRORS[e.status] ?? "The request failed, try again later.";
+    console.warn(e.message);
+  } finally {
+    submitting.value = false;
+  }
+}
 
 watch(subscriptionId, async (id) => {
   resourceGroup.value = "";
@@ -67,34 +160,75 @@ watch(resourceGroup, async (name) => {
 
     <label class="field">
       <span>Subscription</span>
-      <select v-model="subscriptionId" :disabled="!subscriptions.length">
+      <select v-model="subscriptionId" :disabled="!subscriptions.length" :aria-invalid="!!errorFor('subscriptionId')">
         <option value="">{{ placeholder("subscriptions", true, subscriptions) }}</option>
         <option v-for="subscription in subscriptions" :key="subscription.id" :value="subscription.id">
           {{ subscription.name }}
         </option>
       </select>
+      <small v-if="errorFor('subscriptionId')" class="field-error">{{ errorFor("subscriptionId") }}</small>
     </label>
 
     <label class="field">
       <span>Resource group</span>
-      <select v-model="resourceGroup" :disabled="!resourceGroups.length">
+      <select v-model="resourceGroup" :disabled="!resourceGroups.length" :aria-invalid="!!errorFor('resourceGroup')">
         <option value="">{{ placeholder("resource groups", subscriptionId, resourceGroups) }}</option>
         <option v-for="group in resourceGroups" :key="group.id" :value="group.name">
           {{ group.name }} · {{ group.location }}
         </option>
       </select>
+      <small v-if="errorFor('resourceGroup')" class="field-error">{{ errorFor("resourceGroup") }}</small>
     </label>
 
     <label class="field">
       <span>Service</span>
-      <select v-model="resourceId" :disabled="!resources.length">
+      <select v-model="resourceId" :disabled="!resourceGroup || loading === 'resources'">
         <option value="">{{ placeholder("resources", resourceGroup, resources) }}</option>
         <option v-for="resource in resources" :key="resource.id" :value="resource.id">
           {{ resource.name }} · {{ resourceTypeLabel(resource.type, resource.kind) }}
         </option>
       </select>
+      <small v-if="errorFor('resourceId')" class="field-error">{{ errorFor("resourceId") }}</small>
     </label>
 
+    <label class="field">
+      <span>Role</span>
+      <select v-model="roleId" :disabled="!assignableRoles.length" :aria-invalid="!!errorFor('roleId')">
+        <option value="">Select a role</option>
+        <option v-for="role in assignableRoles" :key="role.id" :value="role.id">
+          {{ role.name }} · max {{ role.maxHours }} h
+        </option>
+      </select>
+      <small v-if="errorFor('roleId')" class="field-error">{{ errorFor("roleId") }}</small>
+    </label>
+
+    <label class="field">
+      <span>Duration (hours)</span>
+      <input v-model.number="hours" type="number" min="1" :max="maxHours" step="1" :aria-invalid="!!errorFor('hours')" />
+      <small v-if="errorFor('hours')" class="field-error">{{ errorFor("hours") }}</small>
+    </label>
+
+    <label class="field">
+      <span>Justification</span>
+      <textarea
+        v-model="justification"
+        rows="3"
+        :maxlength="JUSTIFICATION_MAX"
+        placeholder="Why do you need this access? (ticket, incident…)"
+        :aria-invalid="!!errorFor('justification')"
+      />
+      <small v-if="errorFor('justification')" class="field-error">{{ errorFor("justification") }}</small>
+      <small class="muted">{{ justificationLength }} / {{ JUSTIFICATION_MAX }} · at least {{ JUSTIFICATION_MIN }} characters</small>
+    </label>
+
+    <button class="btn btn-primary" :disabled="submitting" @click="submit">
+      {{ submitting ? "Requesting…" : "Request access" }}
+    </button>
+
+    <p v-if="submitResult" class="success" role="status">
+      {{ submitResult.roleName }} granted until {{ new Date(submitResult.expiresAt).toLocaleString() }}.
+    </p>
+    <p v-if="submitError" class="alert" role="alert">{{ submitError }}</p>
     <p v-if="error" class="alert" role="alert">{{ error }}</p>
   </section>
 </template>

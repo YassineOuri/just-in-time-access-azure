@@ -9,6 +9,9 @@ export async function callApi(path, account, init = {}) {
     ...init,
     headers: { ...init.headers, Authorization: `Bearer ${accessToken}` },
   });
-  if (!response.ok) throw new Error(`${path} returned ${response.status}`);
+  if (!response.ok) {
+    const body = await response.json().catch(() => null);
+    throw Object.assign(new Error(`${path} returned ${response.status}`), { status: response.status, body });
+  }
   return response.json();
 }

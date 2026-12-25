@@ -4,7 +4,7 @@ import { SubscriptionClient } from "@azure/arm-resources-subscriptions";
 
 let credential;
 
-function getCredential() {
+export function getCredential() {
   credential ??= new DefaultAzureCredential();
   return credential;
 }
