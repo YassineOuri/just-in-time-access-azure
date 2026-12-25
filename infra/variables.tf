@@ -22,3 +22,21 @@ variable "location" {
   type    = string
   default = "France Central"
 }
+
+variable "function_app_name" {
+  type        = string
+  default     = "func-jit-api"
+  description = "Globally unique; the API is served at https://<name>.azurewebsites.net"
+}
+
+variable "storage_account_name" {
+  type        = string
+  default     = "stjit"
+  description = "Globally unique, 3-24 lowercase letters and digits"
+}
+
+variable "cors_allowed_origins" {
+  type        = list(string)
+  default     = ["http://localhost:5173"]
+  description = "Origins (scheme://host[:port], no path, no trailing slash) allowed to call the API from a browser"
+}

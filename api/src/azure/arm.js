@@ -35,6 +35,12 @@ export async function listResources(subscriptionId, resourceGroup) {
   const arm = new ResourceManagementClient(getCredential(), subscriptionId);
   const resources = await toArray(arm.resources.listByResourceGroup(resourceGroup));
   return resources
-    .map((resource) => ({ id: resource.id, name: resource.name, type: resource.type, location: resource.location }))
+    .map((resource) => ({
+      id: resource.id,
+      name: resource.name,
+      type: resource.type,
+      kind: resource.kind,
+      location: resource.location,
+    }))
     .sort(byName);
 }

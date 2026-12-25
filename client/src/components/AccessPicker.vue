@@ -1,6 +1,7 @@
 <script setup>
 import { onMounted, ref, watch } from "vue";
 import { callApi } from "../auth/api";
+import { resourceTypeLabel } from "../azure/resourceTypes";
 
 const props = defineProps({ account: { type: Object, required: true } });
 
@@ -28,7 +29,6 @@ async function fetchList(what, path) {
 }
 
 const segment = encodeURIComponent;
-const shortType = (type) => type.split("/").pop();
 
 function placeholder(what, parentSelected, items) {
   if (loading.value === what) return "Loading…";
@@ -90,7 +90,7 @@ watch(resourceGroup, async (name) => {
       <select v-model="resourceId" :disabled="!resources.length">
         <option value="">{{ placeholder("resources", resourceGroup, resources) }}</option>
         <option v-for="resource in resources" :key="resource.id" :value="resource.id">
-          {{ resource.name }} · {{ shortType(resource.type) }}
+          {{ resource.name }} · {{ resourceTypeLabel(resource.type, resource.kind) }}
         </option>
       </select>
     </label>

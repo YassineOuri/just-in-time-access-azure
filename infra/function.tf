@@ -1,11 +1,5 @@
-resource "random_string" "suffix" {
-  length  = 6
-  upper   = false
-  special = false
-}
-
 resource "azurerm_storage_account" "func" {
-  name                     = "stjit${random_string.suffix.result}"
+  name                     = var.storage_account_name
   resource_group_name      = azurerm_resource_group.rg.name
   location                 = azurerm_resource_group.rg.location
   account_tier             = "Standard"
@@ -29,7 +23,7 @@ resource "azurerm_service_plan" "func" {
 data "azurerm_client_config" "current" {}
 
 resource "azurerm_function_app_flex_consumption" "api" {
-  name                = "func-jit-api-${random_string.suffix.result}"
+  name                = var.function_app_name
   resource_group_name = azurerm_resource_group.rg.name
   location            = azurerm_resource_group.rg.location
   service_plan_id     = azurerm_service_plan.func.id
@@ -49,11 +43,15 @@ resource "azurerm_function_app_flex_consumption" "api" {
   }
 
   app_settings = {
-    TENANT_ID     = azurerm_client_config.current.tenant_id
+    TENANT_ID     = data.azurerm_client_config.current.tenant_id
     API_CLIENT_ID = var.api_client_id
   }
 
-  site_config {}
+  site_config {
+    cors {
+      allowed_origins = var.cors_allowed_origins
+    }
+  }
 }
 
 data "azurerm_subscription" "current" {}

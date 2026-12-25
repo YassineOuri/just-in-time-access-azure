@@ -83,7 +83,7 @@ cp .env.example .env   # then fill in the three IDs
 npm run dev
 ```
 
-The client port is fixed (`strictPort`) because it is part of the registered redirect URI. Restart `npm run dev` after editing `.env`. In development, Vite proxies `/api` to `http://localhost:7071`, so the SPA and the API share one origin (no CORS).
+The client port is fixed (`strictPort`) because it is part of the registered redirect URI. Restart `npm run dev` after editing `.env`. The client calls the local Functions host directly (`VITE_API_BASE_URL=http://localhost:7071`); `api/local.settings.json` allows that origin with `Host.CORS = http://localhost:5173`.
 
 ## How it works
 
@@ -98,6 +98,7 @@ The client port is fixed (`strictPort`) because it is part of the registered red
 | `src/App.vue` | Sign in (`loginPopup`), session restore on load (`acquireTokenSilent`), sign out of the app only (`clearCache`) |
 | `src/auth/graph.js` | Reads the user's groups from Microsoft Graph (`GET /me/memberOf`) |
 | `src/auth/api.js` | Gets a token for the API (`access_as_user`) and calls it |
+| `src/azure/resourceTypes.js` | Readable names for Azure resource types (`Microsoft.Web/sites` + `kind` → Function App / Web App / Logic App) |
 | `src/components/AccessPicker.vue` | Subscription → resource group → service selects, each loaded from the API when the previous one is chosen |
 | `src/auth/roles.js` | API role names; the picker is shown only with `JIT.requester` (from `GET /api/me`); the API enforces it anyway |
 | `src/auth/logResult.js` | Dev only: logs the result and decoded claims as console tables |
@@ -143,6 +144,8 @@ cd ../api
 npm ci --omit=dev
 func azure functionapp publish $(terraform -chdir=../infra output -raw function_app_name)
 ```
+
+The Function App and storage account names are fixed (`function_app_name`, `storage_account_name` in `variables.tf`), so the API URL never changes: `https://func-jit-api-youri.azurewebsites.net`. The client reads the API URL from `VITE_API_BASE_URL`: `client/.env.production` for builds, `client/.env` (`http://localhost:7071`) in development.
 
 `terraform.tfstate` and `terraform.tfvars` are gitignored: the state holds secrets (storage keys) in plain text.
 
