@@ -1,0 +1,12 @@
+import { app } from "@azure/functions";
+import { removeExpiredAssignments } from "../jit/cleanup.js";
+
+app.timer("cleanupExpiredAssignments", {
+  schedule: "0 */5 * * * *",
+  handler: async (timer, context) => {
+    if (timer.isPastDue) {
+      context.warn("JIT cleanup is running late: a scheduled run was missed or delayed");
+    }
+    await removeExpiredAssignments(context);
+  },
+});

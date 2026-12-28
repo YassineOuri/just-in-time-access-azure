@@ -126,6 +126,9 @@ Sign out clears this app's token cache only; the Microsoft session stays active,
 | `src/jit/handleAccessRequest.js` | Creates the time-bound assignment for the token's user; 201 / 400 / 404 / 409 / 502 |
 | `src/azure/roleAssignments.js` | Creates the Azure role assignment, expiry stored in its description (`jit:v1;expiresAt=…;requestedBy=…`) |
 | `src/functions/requests.js` | `POST /api/requests`: requires `JIT.requester`; body `{ subscriptionId, resourceGroup, resourceId?, roleId, hours, justification }` |
+| `src/jit/expiry.js` | Reads the expiry from a `jit:` description and selects the assignments to remove (expired or unreadable expiry) |
+| `src/jit/cleanup.js` | Lists assignments per subscription, deletes the selected ones one by one, logs a summary |
+| `src/functions/cleanupExpiredAssignments.js` | Timer trigger, every 5 minutes: runs the cleanup |
 | `test/verifyToken.test.js` | Token validation tests with locally signed tokens (`npm test`) |
 | `test/validate.test.js`, `test/armResponse.test.js` | Parameter validation and Azure error mapping |
 | `test/validateRequest.test.js`, `test/handleAccessRequest.test.js`, `test/roleAssignments.test.js` | Request validation, assignment flow and error mapping, description format |
@@ -164,4 +167,13 @@ cd api && npm test
 
 ## Access expiry
 
-There is no PIM (it requires Entra ID P2). Assignments are normal Azure role assignments whose description holds the expiry. A cleanup job (not built yet) will delete expired assignments that carry the `jit:` marker, and only those. Until it exists, remove test assignments manually (resource → Access control (IAM)).
+There is no PIM (it requires Entra ID P2). Assignments are normal Azure role assignments whose description holds the expiry. The `cleanupExpiredAssignments` timer function runs every 5 minutes (`0 */5 * * * *`), scans the role assignments of every subscription the API identity can read, and deletes those whose description starts with `jit:` and whose expiry has passed or cannot be read. Other assignments are never touched. Access therefore ends up to 5 minutes after `expiresAt`, and never ends while the job is down: watch for the `JIT cleanup: {...}` summary log.
+
+Timer triggers need `AzureWebJobsStorage` (schedule status and a lock so only one instance runs the job). Locally, run [Azurite](https://learn.microsoft.com/azure/storage/common/storage-use-azurite) in a third terminal:
+
+```bash
+npm install -g azurite
+azurite --silent --location ~/.azurite
+```
+
+Run the job immediately instead of waiting: `curl -X POST http://localhost:7071/admin/functions/cleanupExpiredAssignments -H "Content-Type: application/json" -d "{}"`. Locally it runs as your `az login` identity and really deletes expired `jit:` assignments.
