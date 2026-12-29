@@ -43,11 +43,14 @@ resource "azurerm_function_app_flex_consumption" "api" {
   }
 
   app_settings = {
-    TENANT_ID     = data.azurerm_client_config.current.tenant_id
-    API_CLIENT_ID = var.api_client_id
+    TENANT_ID           = data.azurerm_client_config.current.tenant_id
+    API_CLIENT_ID       = var.api_client_id
+    AzureWebJobsStorage = azurerm_storage_account.func.primary_connection_string
   }
 
   site_config {
+    application_insights_connection_string = azurerm_application_insights.api.connection_string
+
     cors {
       allowed_origins = var.cors_allowed_origins
     }

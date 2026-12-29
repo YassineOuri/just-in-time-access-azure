@@ -140,7 +140,7 @@ Look up any Entra error: `https://login.microsoftonline.com/error?code=<number>`
 
 ## Infrastructure (Terraform)
 
-`infra/` creates the API's Azure resources: resource group, storage account, Flex Consumption plan (`FC1`, pay per execution), Linux Node 22 Function App with a system-assigned managed identity, and the identity's **Reader** role on the subscription. The code is deployed separately.
+`infra/` creates the API's Azure resources: resource group, storage account, Flex Consumption plan (`FC1`, pay per execution), Linux Node 22 Function App with a system-assigned managed identity, the identity's **Reader** role on the subscription, and Application Insights backed by a Log Analytics workspace (30-day retention, 0.1 GB/day cap) for the Function App's logs. The code is deployed separately.
 
 ```bash
 cd infra
