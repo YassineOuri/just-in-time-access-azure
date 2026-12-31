@@ -6,12 +6,14 @@
   "main": "src/functions/*.js",
   "scripts": {
     "start": "func start",
-    "test": "node --test"
+    "test": "node --test",
+    "cosmos:init": "node scripts/cosmos-init.js"
   },
   "dependencies": {
     "@azure/arm-authorization": "^9.0.0",
     "@azure/arm-resources": "^8.0.0",
     "@azure/arm-resources-subscriptions": "^3.0.0",
+    "@azure/cosmos": "^4.10.4",
     "@azure/functions": "^4.17.1",
     "@azure/identity": "^4.14.1",
     "jose": "^6.3.1"

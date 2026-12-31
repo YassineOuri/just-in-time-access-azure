@@ -75,6 +75,8 @@ Two terminals.
 cd api
 npm install
 cp local.settings.example.json local.settings.json   # then fill TENANT_ID and API_CLIENT_ID
+docker run --detach --name cosmos-emulator -p 8081:8081 -p 1234:1234 mcr.microsoft.com/cosmosdb/linux/azure-cosmos-emulator:vnext-preview
+npm run cosmos:init   # creates the jit database and requests container in the emulator (once per emulator container)
 npm start
 ```
 
@@ -85,6 +87,8 @@ API settings (`api/local.settings.json` → `Values` locally; Function App app s
 | `TENANT_ID` | Directory (tenant) ID |
 | `API_CLIENT_ID` | Application (client) ID of `just-in-time-api` |
 | `AzureWebJobsStorage` | `UseDevelopmentStorage=true` locally (Azurite), the storage account connection string in Azure |
+| `COSMOS_ENDPOINT` | `http://localhost:8081` locally (emulator), the account endpoint in Azure |
+| `COSMOS_KEY` | Local only: the emulator's well-known key. When set, the API uses it; otherwise it signs in with `DefaultAzureCredential` (managed identity in Azure, where the account rejects keys) |
 | `PROTECTED_RESOURCE_GROUP_IDS` | Comma-separated full resource group IDs (`/subscriptions/<id>/resourceGroups/<name>`) nobody can request access to, by default the app's own resource group. `none` to protect nothing on purpose. Missing, empty or malformed → the subscription / resource group / resource listings and every access request fail with `500 misconfigured` |
 
 **Client** (http://localhost:5173)
@@ -113,6 +117,7 @@ The client port is fixed (`strictPort`) because it is part of the registered red
 | `src/auth/api.js` | Gets a token for the API (`access_as_user`) and calls it |
 | `src/azure/resourceTypes.js` | Readable names for Azure resource types (`Microsoft.Web/sites` + `kind` → Function App / Web App / Logic App) |
 | `src/components/AccessPicker.vue` | Subscription → resource group → service selects, each loaded from the API when the previous one is chosen |
+| `src/ui/toasts.js`, `src/components/ToastStack.vue` | Toast notifications (bottom right): success and info close after 6 s, errors stay until dismissed |
 | `src/auth/roles.js` | API role names; the picker is shown only with `JIT.requester` (from `GET /api/me`); the API enforces it anyway |
 | `src/auth/logResult.js` | Dev only: logs the result and decoded claims as console tables |
 | `src/auth/jwt.js`, `src/auth/claims.js` | JWT payload decoding and claim descriptions |
@@ -136,8 +141,10 @@ Sign out clears this app's token cache only; the Microsoft session stays active,
 | `src/jit/assignableRoles.js` | Allow-list of Azure roles users may request, with a maximum duration each (must match `infra/role_assignments.tf` locals) |
 | `src/functions/assignableRoles.js` | `GET /api/assignable-roles`: the allow-list, for the client form; requires `JIT.requester` |
 | `src/jit/validateRequest.js` | Request body validation: allowed fields, scope inside the selected resource group, role in the allow-list, hours, justification |
-| `src/jit/handleAccessRequest.js` | Creates the time-bound assignment for the token's user; 201 / 400 / 404 / 409 / 502 |
-| `src/azure/roleAssignments.js` | Creates the Azure role assignment, expiry stored in its description (`jit:v1;expiresAt=…;requestedBy=…`) |
+| `src/jit/handleAccessRequest.js` | Stores a `pending` request for the token's user (no access granted yet); returns the existing pending request for the same resource and role (200) instead of a duplicate; 201 / 200 / 400 / 403 / 500 / 502 |
+| `src/jit/accessRequest.js` | Builds the request document ([decision 3](docs/decisions/0003-access-request-document.md)): 24 h pending lifetime, duplicate rule |
+| `src/azure/cosmos.js`, `src/azure/requestStore.js` | Cosmos DB client (emulator key locally, managed identity in Azure); save a request, list a requester's pending requests (single partition) |
+| `src/azure/roleAssignments.js` | Creates the Azure role assignment, expiry stored in its description (`jit:v1;expiresAt=…;requestedBy=…`); used again once approval exists |
 | `src/jit/protectedScopes.js` | Reads `PROTECTED_RESOURCE_GROUP_IDS`, matches scopes against it (case-insensitive, resource group and everything inside), `misconfigured` / `scope_not_requestable` responses |
 | `src/functions/requests.js` | `POST /api/requests`: requires `JIT.requester`; body `{ subscriptionId, resourceGroup, resourceId?, roleId, hours, justification }` |
 | `src/jit/expiry.js` | Reads the expiry from a `jit:` description and selects the assignments to remove (expired or unreadable expiry) |
@@ -168,9 +175,16 @@ npm ci --omit=dev
 func azure functionapp publish $(terraform -chdir=../infra output -raw function_app_name)
 ```
 
-The Function App and storage account names are fixed (`function_app_name`, `storage_account_name` in `variables.tf`), so the API URL never changes: `https://func-jit-api-youri.azurewebsites.net`. The client reads the API URL from `VITE_API_BASE_URL`: `client/.env.production` for builds, `client/.env` (`http://localhost:7071`) in development.
+The Function App and storage account names are fixed (`function_app_name`, `storage_account_name` in `variables.tf`), so the API URL never changes: `https://func-jit-api.azurewebsites.net`. The client reads the API URL from `VITE_API_BASE_URL`: `client/.env.production` for builds, `client/.env` (`http://localhost:7071`) in development.
 
 `terraform.tfstate` and `terraform.tfvars` are gitignored: the state holds secrets (storage keys) in plain text.
+
+Application Insights creates an `Application Insights Smart Detection` action group in the resource group by itself. Terraform does not manage it, and refuses to delete a resource group that still contains resources, so delete it before destroying:
+
+```bash
+az monitor action-group delete -g just-in-time-access-rg -n "Application Insights Smart Detection"
+terraform destroy
+```
 
 ## Build
 

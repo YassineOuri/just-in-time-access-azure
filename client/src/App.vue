@@ -9,6 +9,7 @@ import { getMyGroups } from "./auth/graph";
 import { callApi } from "./auth/api";
 import { ROLES } from "./auth/roles";
 import AccessPicker from "./components/AccessPicker.vue";
+import ToastStack from "./components/ToastStack.vue";
 
 const result = ref(null);
 const groups = ref([]);
@@ -148,5 +149,6 @@ onMounted(async () => {
         <strong>{{ error.code }}</strong> {{ error.text }}
       </p>
     </section>
+    <ToastStack />
   </main>
 </template>

@@ -47,6 +47,7 @@ resource "azurerm_function_app_flex_consumption" "api" {
     API_CLIENT_ID                = var.api_client_id
     AzureWebJobsStorage          = azurerm_storage_account.func.primary_connection_string
     PROTECTED_RESOURCE_GROUP_IDS = azurerm_resource_group.rg.id
+    COSMOS_ENDPOINT              = azurerm_cosmosdb_account.jit.endpoint
   }
 
   site_config {

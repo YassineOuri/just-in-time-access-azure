@@ -30,8 +30,8 @@ test("protects the resource group itself, whatever the case", () => {
 });
 
 test("protects every resource inside the resource group", () => {
-  assert.equal(isProtectedScope(`${appRg}/providers/Microsoft.Web/sites/func-jit-api-youri`, protectedScopes), true);
-  assert.equal(isProtectedScope(`${appRg}/providers/Microsoft.Storage/storageAccounts/stjityouri`, protectedScopes), true);
+  assert.equal(isProtectedScope(`${appRg}/providers/Microsoft.Web/sites/func-jit-api`, protectedScopes), true);
+  assert.equal(isProtectedScope(`${appRg}/providers/Microsoft.Storage/storageAccounts/stjit`, protectedScopes), true);
 });
 
 test("does not protect a resource group whose name only starts the same", () => {

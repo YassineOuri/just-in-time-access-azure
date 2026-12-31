@@ -2,6 +2,7 @@
 import { computed, onMounted, ref, watch } from "vue";
 import { callApi } from "../auth/api";
 import { resourceTypeLabel } from "../azure/resourceTypes";
+import { showToast } from "../ui/toasts";
 
 const props = defineProps({ account: { type: Object, required: true } });
 
@@ -33,8 +34,7 @@ const roleId = ref("");
 const hours = ref(1);
 const justification = ref("");
 const submitting = ref(false);
-const submitResult = ref(null);
-const submitError = ref(null);
+const initializing = ref(true);
 
 const selectedRole = computed(() => assignableRoles.value.find((role) => role.id === roleId.value));
 const maxHours = computed(() => selectedRole.value?.maxHours ?? 1);
@@ -87,35 +87,44 @@ function placeholder(what, parentSelected, items) {
 }
 
 onMounted(async () => {
-  const [subscriptionList, roles] = await Promise.all([
-    fetchList("subscriptions", "/api/subscriptions"),
-    fetchList("roles", "/api/assignable-roles"),
-  ]);
-  subscriptions.value = subscriptionList;
-  assignableRoles.value = roles;
+  try {
+    const [subscriptionList, roles] = await Promise.all([
+      fetchList("subscriptions", "/api/subscriptions"),
+      fetchList("roles", "/api/assignable-roles"),
+    ]);
+    subscriptions.value = subscriptionList;
+    assignableRoles.value = roles;
+  } finally {
+    initializing.value = false;
+  }
 });
 
 watch(maxHours, (max) => {
   if (hours.value > max) hours.value = max;
 });
 
-watch([subscriptionId, resourceGroup, resourceId, roleId], () => {
-  submitResult.value = null;
-  submitError.value = null;
-});
-
 watch([subscriptionId, resourceGroup, resourceId, roleId, hours, justification], () => {
   serverFieldErrors.value = [];
 });
+
+const scopeName = (scope) => scope.split("/").pop();
+const formatDate = (iso) => new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+
+function showRequestToast(request) {
+  const what = `${request.roleName} on ${scopeName(request.resource)} for ${request.hours} h`;
+  showToast(
+    request.existing
+      ? { type: "info", title: "Already pending", message: `You already requested ${what}. It awaits approval until ${formatDate(request.requestExpiresAt)}.` }
+      : { type: "success", title: "Request submitted", message: `${what}, pending approval until ${formatDate(request.requestExpiresAt)}.` }
+  );
+}
 
 async function submit() {
   showErrors.value = true;
   if (Object.keys(fieldErrors.value).length) return;
   submitting.value = true;
-  submitResult.value = null;
-  submitError.value = null;
   try {
-    submitResult.value = await callApi("/api/requests", props.account, {
+    const request = await callApi("/api/requests", props.account, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -129,9 +138,14 @@ async function submit() {
     });
     justification.value = "";
     showErrors.value = false;
+    showRequestToast(request);
   } catch (e) {
     if (e.status === 400) serverFieldErrors.value = e.body?.fields ?? [];
-    submitError.value = messageFor(e) ?? SUBMIT_ERRORS[e.status] ?? "The request failed, try again later.";
+    showToast({
+      type: "error",
+      title: "Request not submitted",
+      message: messageFor(e) ?? SUBMIT_ERRORS[e.status] ?? "The request failed, try again later.",
+    });
     console.warn(e.message);
   } finally {
     submitting.value = false;
@@ -163,77 +177,80 @@ watch(resourceGroup, async (name) => {
   <section class="picker">
     <p class="label">Request access</p>
 
-    <label class="field">
-      <span>Subscription</span>
-      <select v-model="subscriptionId" :disabled="!subscriptions.length" :aria-invalid="!!errorFor('subscriptionId')">
-        <option value="">{{ placeholder("subscriptions", true, subscriptions) }}</option>
-        <option v-for="subscription in subscriptions" :key="subscription.id" :value="subscription.id">
-          {{ subscription.name }}
-        </option>
-      </select>
-      <small v-if="errorFor('subscriptionId')" class="field-error">{{ errorFor("subscriptionId") }}</small>
-    </label>
+    <div v-if="initializing" class="picker-loading" role="status">
+      <span class="spinner" aria-hidden="true" />
+      Loading subscriptions…
+    </div>
 
-    <label class="field">
-      <span>Resource group</span>
-      <select v-model="resourceGroup" :disabled="!resourceGroups.length" :aria-invalid="!!errorFor('resourceGroup')">
-        <option value="">{{ placeholder("resource groups", subscriptionId, resourceGroups) }}</option>
-        <option v-for="group in resourceGroups" :key="group.id" :value="group.name">
-          {{ group.name }} · {{ group.location }}
-        </option>
-      </select>
-      <small v-if="errorFor('resourceGroup')" class="field-error">{{ errorFor("resourceGroup") }}</small>
-    </label>
+    <template v-else>
+      <label class="field">
+        <span>Subscription</span>
+        <select v-model="subscriptionId" :disabled="!subscriptions.length" :aria-invalid="!!errorFor('subscriptionId')">
+          <option value="">{{ placeholder("subscriptions", true, subscriptions) }}</option>
+          <option v-for="subscription in subscriptions" :key="subscription.id" :value="subscription.id">
+            {{ subscription.name }}
+          </option>
+        </select>
+        <small v-if="errorFor('subscriptionId')" class="field-error">{{ errorFor("subscriptionId") }}</small>
+      </label>
 
-    <label class="field">
-      <span>Service</span>
-      <select v-model="resourceId" :disabled="!resourceGroup || loading === 'resources'">
-        <option value="">{{ placeholder("resources", resourceGroup, resources) }}</option>
-        <option v-for="resource in resources" :key="resource.id" :value="resource.id">
-          {{ resource.name }} · {{ resourceTypeLabel(resource.type, resource.kind) }}
-        </option>
-      </select>
-      <small v-if="errorFor('resourceId')" class="field-error">{{ errorFor("resourceId") }}</small>
-    </label>
+      <label class="field">
+        <span>Resource group</span>
+        <select v-model="resourceGroup" :disabled="!resourceGroups.length" :aria-invalid="!!errorFor('resourceGroup')">
+          <option value="">{{ placeholder("resource groups", subscriptionId, resourceGroups) }}</option>
+          <option v-for="group in resourceGroups" :key="group.id" :value="group.name">
+            {{ group.name }} · {{ group.location }}
+          </option>
+        </select>
+        <small v-if="errorFor('resourceGroup')" class="field-error">{{ errorFor("resourceGroup") }}</small>
+      </label>
 
-    <label class="field">
-      <span>Role</span>
-      <select v-model="roleId" :disabled="!assignableRoles.length" :aria-invalid="!!errorFor('roleId')">
-        <option value="">Select a role</option>
-        <option v-for="role in assignableRoles" :key="role.id" :value="role.id">
-          {{ role.name }} · max {{ role.maxHours }} h
-        </option>
-      </select>
-      <small v-if="errorFor('roleId')" class="field-error">{{ errorFor("roleId") }}</small>
-    </label>
+      <label class="field">
+        <span>Service</span>
+        <select v-model="resourceId" :disabled="!resourceGroup || loading === 'resources'">
+          <option value="">{{ placeholder("resources", resourceGroup, resources) }}</option>
+          <option v-for="resource in resources" :key="resource.id" :value="resource.id">
+            {{ resource.name }} · {{ resourceTypeLabel(resource.type, resource.kind) }}
+          </option>
+        </select>
+        <small v-if="errorFor('resourceId')" class="field-error">{{ errorFor("resourceId") }}</small>
+      </label>
 
-    <label class="field">
-      <span>Duration (hours)</span>
-      <input v-model.number="hours" type="number" min="1" :max="maxHours" step="1" :aria-invalid="!!errorFor('hours')" />
-      <small v-if="errorFor('hours')" class="field-error">{{ errorFor("hours") }}</small>
-    </label>
+      <label class="field">
+        <span>Role</span>
+        <select v-model="roleId" :disabled="!assignableRoles.length" :aria-invalid="!!errorFor('roleId')">
+          <option value="">Select a role</option>
+          <option v-for="role in assignableRoles" :key="role.id" :value="role.id">
+            {{ role.name }} · max {{ role.maxHours }} h
+          </option>
+        </select>
+        <small v-if="errorFor('roleId')" class="field-error">{{ errorFor("roleId") }}</small>
+      </label>
 
-    <label class="field">
-      <span>Justification</span>
-      <textarea
-        v-model="justification"
-        rows="3"
-        :maxlength="JUSTIFICATION_MAX"
-        placeholder="Why do you need this access? (ticket, incident…)"
-        :aria-invalid="!!errorFor('justification')"
-      />
-      <small v-if="errorFor('justification')" class="field-error">{{ errorFor("justification") }}</small>
-      <small class="muted">{{ justificationLength }} / {{ JUSTIFICATION_MAX }} · at least {{ JUSTIFICATION_MIN }} characters</small>
-    </label>
+      <label class="field">
+        <span>Duration (hours)</span>
+        <input v-model.number="hours" type="number" min="1" :max="maxHours" step="1" :aria-invalid="!!errorFor('hours')" />
+        <small v-if="errorFor('hours')" class="field-error">{{ errorFor("hours") }}</small>
+      </label>
 
-    <button class="btn btn-primary" :disabled="submitting" @click="submit">
-      {{ submitting ? "Requesting…" : "Request access" }}
-    </button>
+      <label class="field">
+        <span>Justification</span>
+        <textarea
+          v-model="justification"
+          rows="3"
+          :maxlength="JUSTIFICATION_MAX"
+          placeholder="Why do you need this access? (ticket, incident…)"
+          :aria-invalid="!!errorFor('justification')"
+        />
+        <small v-if="errorFor('justification')" class="field-error">{{ errorFor("justification") }}</small>
+        <small class="muted">{{ justificationLength }} / {{ JUSTIFICATION_MAX }} · at least {{ JUSTIFICATION_MIN }} characters</small>
+      </label>
 
-    <p v-if="submitResult" class="success" role="status">
-      {{ submitResult.roleName }} granted until {{ new Date(submitResult.expiresAt).toLocaleString() }}.
-    </p>
-    <p v-if="submitError" class="alert" role="alert">{{ submitError }}</p>
+      <button class="btn btn-primary" :disabled="submitting" @click="submit">
+        {{ submitting ? "Requesting…" : "Request access" }}
+      </button>
+    </template>
+
     <p v-if="error" class="alert" role="alert">{{ error }}</p>
   </section>
 </template>

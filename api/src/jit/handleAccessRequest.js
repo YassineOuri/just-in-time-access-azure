@@ -1,14 +1,25 @@
-import { createJitAssignment } from "../azure/roleAssignments.js";
+import { findPendingRequests, saveRequest } from "../azure/requestStore.js";
+import { isSameRequest, newAccessRequest } from "./accessRequest.js";
 import { isProtectedScope, loadProtectedScopes, misconfigured, scopeNotRequestable } from "./protectedScopes.js";
 import { validateRequest } from "./validateRequest.js";
 
-const HOUR_MS = 60 * 60 * 1000;
+const toResponse = (request, existing) => ({
+  id: request.id,
+  resource: request.resource,
+  roleName: request.roleName,
+  hours: request.hours,
+  status: request.status,
+  createdAt: request.createdAt,
+  requestExpiresAt: request.requestExpiresAt,
+  existing,
+});
 
 export async function handleAccessRequest({
   body,
   claims,
   context,
-  create = createJitAssignment,
+  findPending = findPendingRequests,
+  save = saveRequest,
   now = () => new Date(),
   protectedScopes = loadProtectedScopes(),
 }) {
@@ -22,30 +33,21 @@ export async function handleAccessRequest({
     return scopeNotRequestable;
   }
 
-  const expiresAt = new Date(now().getTime() + value.hours * HOUR_MS);
+  const requestedAt = now();
+  const request = newAccessRequest({ subscriptionId: body.subscriptionId, value, requesterId: claims.oid, now: requestedAt });
 
   try {
-    const assignment = await create({
-      subscriptionId: body.subscriptionId,
-      scope: value.scope,
-      roleId: value.role.id,
-      principalId: claims.oid,
-      expiresAt,
-    });
-    context.info(`JIT assigned ${value.role.name} on ${value.scope} to ${claims.oid} until ${expiresAt.toISOString()}: ${value.justification}`);
-    return {
-      status: 201,
-      jsonBody: { assignmentId: assignment.id, scope: value.scope, roleName: value.role.name, expiresAt: expiresAt.toISOString() },
-    };
+    const existing = (await findPending(claims.oid)).find(
+      (pending) => isSameRequest(pending, request) && new Date(pending.requestExpiresAt) > requestedAt
+    );
+    if (existing) return { status: 200, jsonBody: toResponse(existing, true) };
+
+    await save(request);
   } catch (e) {
-    if (e.statusCode === 409) {
-      return { status: 409, jsonBody: { error: "already_assigned" } };
-    }
-    if (e.statusCode === 404) {
-      context.warn(`Scope not found: ${value.scope}`);
-      return { status: 404, jsonBody: { error: "not_found" } };
-    }
-    context.error(`Role assignment failed (${e.statusCode ?? "no status"}): ${e.message}`);
-    return { status: 502, jsonBody: { error: "assignment_failed" } };
+    context.error(`Request store failed (${e.code ?? "no status"}): ${e.message}`);
+    return { status: 502, jsonBody: { error: "request_store_unavailable" } };
   }
+
+  context.info(`JIT requested ${request.roleName} on ${request.resource} by ${request.requesterId} (request ${request.id}): ${request.justification}`);
+  return { status: 201, jsonBody: toResponse(request, false) };
 }

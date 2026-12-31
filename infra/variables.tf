@@ -45,3 +45,9 @@ variable "requestable_subscription_ids" {
   type        = list(string)
   description = "Subscriptions users can request access to; the API identity gets Reader and conditional RBAC Administrator on each"
 }
+
+variable "cosmos_account_name" {
+  type        = string
+  default     = "cosmos-jit"
+  description = "Globally unique, 3-44 lowercase letters, digits and hyphens; the endpoint is https://<name>.documents.azure.com"
+}

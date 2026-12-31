@@ -51,3 +51,11 @@ resource "azurerm_role_assignment" "api_rbac_admin" {
     )
   EOT
 }
+
+resource "azurerm_cosmosdb_sql_role_assignment" "api_data_contributor" {
+  resource_group_name = azurerm_resource_group.rg.name
+  account_name        = azurerm_cosmosdb_account.jit.name
+  role_definition_id  = "${azurerm_cosmosdb_account.jit.id}/sqlRoleDefinitions/00000000-0000-0000-0000-000000000002"
+  principal_id        = azurerm_function_app_flex_consumption.api.identity[0].principal_id
+  scope               = azurerm_cosmosdb_account.jit.id
+}
