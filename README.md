@@ -59,7 +59,11 @@ The subscription / resource group / resource endpoints call Azure Resource Manag
 - **Locally**: your Azure CLI login (`az login`), or a service principal through `AZURE_TENANT_ID` / `AZURE_CLIENT_ID` / `AZURE_CLIENT_SECRET` in `local.settings.json`
 - **In Azure**: the Function App's managed identity
 
-The API lists every **enabled subscription that identity can read**, then their resource groups and resources. No subscription is configured in settings: Azure RBAC is the configuration. Give the identity **Reader** on each subscription JIT should cover (or once on a management group to cover all subscriptions under it); remove it to take a subscription out.
+The API lists every **enabled subscription that identity can read**, then their resource groups and resources. No subscription is configured in settings: Azure RBAC is the configuration. Terraform gives the identity **Reader** and the conditional **RBAC Administrator** role on each subscription listed in `requestable_subscription_ids`: add or remove a subscription there to open or close it. Both roles must cover the same scopes: Reader only drives what the picker shows, RBAC Administrator is what lets the API create and delete assignments. Locally, the API runs as your `az login` identity, so it sees and can do what you can, not what the identity can.
+
+### Known limitation: the app's own subscription
+
+When the subscription that hosts the JIT app is requestable, Contributor on the app's resource group would let a user deploy code that runs as the managed identity. The API therefore refuses requests on that resource group. Isolating the app in a non-requestable subscription is the stronger fix: see [decision 1](docs/decisions/0001-block-self-escalation-in-code.md).
 
 ## Setup
 
@@ -73,6 +77,15 @@ npm install
 cp local.settings.example.json local.settings.json   # then fill TENANT_ID and API_CLIENT_ID
 npm start
 ```
+
+API settings (`api/local.settings.json` → `Values` locally; Function App app settings in Azure, written by Terraform):
+
+| Setting | Value |
+|---|---|
+| `TENANT_ID` | Directory (tenant) ID |
+| `API_CLIENT_ID` | Application (client) ID of `just-in-time-api` |
+| `AzureWebJobsStorage` | `UseDevelopmentStorage=true` locally (Azurite), the storage account connection string in Azure |
+| `PROTECTED_RESOURCE_GROUP_IDS` | Comma-separated full resource group IDs (`/subscriptions/<id>/resourceGroups/<name>`) nobody can request access to, by default the app's own resource group. `none` to protect nothing on purpose. Missing, empty or malformed → the subscription / resource group / resource listings and every access request fail with `500 misconfigured` |
 
 **Client** (http://localhost:5173)
 
@@ -117,7 +130,7 @@ Sign out clears this app's token cache only; the Microsoft session stays active,
 | `src/auth/roles.js` | App role names (defined on `just-in-time-api` → App roles) |
 | `src/functions/me.js` | `GET /api/me`: returns the validated user's `oid`, `tid`, `roles` and scopes (any signed-in user) |
 | `src/azure/arm.js` | Azure Resource Manager calls with the app's identity (`DefaultAzureCredential`): subscriptions, resource groups, resources |
-| `src/functions/subscriptions.js` | `GET /api/subscriptions`, `GET /api/subscriptions/{id}/resource-groups`, `GET /api/subscriptions/{id}/resource-groups/{name}/resources`; require `JIT.requester` |
+| `src/functions/subscriptions.js` | `GET /api/subscriptions`, `GET /api/subscriptions/{id}/resource-groups`, `GET /api/subscriptions/{id}/resource-groups/{name}/resources`; require `JIT.requester`; protected resource groups are hidden from the list and their resources return 403 |
 | `src/http/validate.js` | Route parameter validation (subscription GUID, resource group name rules) → 400 |
 | `src/http/armResponse.js` | Maps Azure errors: 403/404 → 404 (no existence leak), others → 502 |
 | `src/jit/assignableRoles.js` | Allow-list of Azure roles users may request, with a maximum duration each (must match `infra/role_assignments.tf` locals) |
@@ -125,6 +138,7 @@ Sign out clears this app's token cache only; the Microsoft session stays active,
 | `src/jit/validateRequest.js` | Request body validation: allowed fields, scope inside the selected resource group, role in the allow-list, hours, justification |
 | `src/jit/handleAccessRequest.js` | Creates the time-bound assignment for the token's user; 201 / 400 / 404 / 409 / 502 |
 | `src/azure/roleAssignments.js` | Creates the Azure role assignment, expiry stored in its description (`jit:v1;expiresAt=…;requestedBy=…`) |
+| `src/jit/protectedScopes.js` | Reads `PROTECTED_RESOURCE_GROUP_IDS`, matches scopes against it (case-insensitive, resource group and everything inside), `misconfigured` / `scope_not_requestable` responses |
 | `src/functions/requests.js` | `POST /api/requests`: requires `JIT.requester`; body `{ subscriptionId, resourceGroup, resourceId?, roleId, hours, justification }` |
 | `src/jit/expiry.js` | Reads the expiry from a `jit:` description and selects the assignments to remove (expired or unreadable expiry) |
 | `src/jit/cleanup.js` | Lists assignments per subscription, deletes the selected ones one by one, logs a summary |
@@ -140,7 +154,7 @@ Look up any Entra error: `https://login.microsoftonline.com/error?code=<number>`
 
 ## Infrastructure (Terraform)
 
-`infra/` creates the API's Azure resources: resource group, storage account, Flex Consumption plan (`FC1`, pay per execution), Linux Node 22 Function App with a system-assigned managed identity, the identity's **Reader** role on the subscription, and Application Insights backed by a Log Analytics workspace (30-day retention, 0.1 GB/day cap) for the Function App's logs. The code is deployed separately.
+`infra/` creates the API's Azure resources: resource group, storage account, Flex Consumption plan (`FC1`, pay per execution), Linux Node 22 Function App with a system-assigned managed identity, the identity's **Reader** and conditional **RBAC Administrator** roles on each requestable subscription, and Application Insights backed by a Log Analytics workspace (30-day retention, 0.1 GB/day cap) for the Function App's logs. The code is deployed separately.
 
 ```bash
 cd infra

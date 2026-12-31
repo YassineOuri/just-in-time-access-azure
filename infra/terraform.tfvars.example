@@ -1,4 +1,5 @@
-subscription_id = "your-subscription-id"
-tenant_id       = "your-tenant-id"
-api_client_id   = "your-api-client-id"
-cors_allowed_origins = ["http://localhost:5173"]
+subscription_id              = "your-subscription-id"
+tenant_id                    = "your-tenant-id"
+api_client_id                = "your-api-client-id"
+cors_allowed_origins         = ["http://localhost:5173"]
+requestable_subscription_ids = ["your-subscription-id"]

@@ -40,3 +40,8 @@ variable "cors_allowed_origins" {
   default     = ["http://localhost:5173"]
   description = "Origins (scheme://host[:port], no path, no trailing slash) allowed to call the API from a browser"
 }
+
+variable "requestable_subscription_ids" {
+  type        = list(string)
+  description = "Subscriptions users can request access to; the API identity gets Reader and conditional RBAC Administrator on each"
+}

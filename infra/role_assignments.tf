@@ -1,7 +1,11 @@
-data "azurerm_subscription" "current" {}
+data "azurerm_subscription" "requestable" {
+  for_each        = toset(var.requestable_subscription_ids)
+  subscription_id = each.value
+}
 
 resource "azurerm_role_assignment" "api_reader" {
-  scope                = data.azurerm_subscription.current.id
+  for_each             = data.azurerm_subscription.requestable
+  scope                = each.value.id
   role_definition_name = "Reader"
   principal_id         = azurerm_function_app_flex_consumption.api.identity[0].principal_id
 }
@@ -16,7 +20,8 @@ locals {
 }
 
 resource "azurerm_role_assignment" "api_rbac_admin" {
-  scope                = data.azurerm_subscription.current.id
+  for_each             = data.azurerm_subscription.requestable
+  scope                = each.value.id
   role_definition_name = "Role Based Access Control Administrator"
   principal_id         = azurerm_function_app_flex_consumption.api.identity[0].principal_id
   condition_version    = "2.0"

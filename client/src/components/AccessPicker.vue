@@ -22,6 +22,11 @@ const SUBMIT_ERRORS = {
   404: "This resource no longer exists.",
   409: "You already have this role on this scope.",
 };
+const ERROR_CODES = {
+  misconfigured: "Access requests are unavailable: the app is misconfigured. Contact an administrator.",
+  scope_not_requestable: "Access to this resource group cannot be requested.",
+};
+const messageFor = (e) => ERROR_CODES[e.body?.error];
 
 const assignableRoles = ref([]);
 const roleId = ref("");
@@ -64,7 +69,7 @@ async function fetchList(what, path) {
   try {
     return await callApi(path, props.account);
   } catch (e) {
-    error.value = `Could not load ${what}.`;
+    error.value = messageFor(e) ?? `Could not load ${what}.`;
     console.warn(e.message);
     return [];
   } finally {
@@ -126,7 +131,7 @@ async function submit() {
     showErrors.value = false;
   } catch (e) {
     if (e.status === 400) serverFieldErrors.value = e.body?.fields ?? [];
-    submitError.value = SUBMIT_ERRORS[e.status] ?? "The request failed, try again later.";
+    submitError.value = messageFor(e) ?? SUBMIT_ERRORS[e.status] ?? "The request failed, try again later.";
     console.warn(e.message);
   } finally {
     submitting.value = false;

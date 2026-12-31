@@ -43,9 +43,10 @@ resource "azurerm_function_app_flex_consumption" "api" {
   }
 
   app_settings = {
-    TENANT_ID           = data.azurerm_client_config.current.tenant_id
-    API_CLIENT_ID       = var.api_client_id
-    AzureWebJobsStorage = azurerm_storage_account.func.primary_connection_string
+    TENANT_ID                    = data.azurerm_client_config.current.tenant_id
+    API_CLIENT_ID                = var.api_client_id
+    AzureWebJobsStorage          = azurerm_storage_account.func.primary_connection_string
+    PROTECTED_RESOURCE_GROUP_IDS = azurerm_resource_group.rg.id
   }
 
   site_config {

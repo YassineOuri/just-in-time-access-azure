@@ -4,7 +4,8 @@
     "AzureWebJobsStorage": "UseDevelopmentStorage=true",
     "FUNCTIONS_WORKER_RUNTIME": "node",
     "TENANT_ID": "your-tenant-id",
-    "API_CLIENT_ID": "your-api-client-id"
+    "API_CLIENT_ID": "your-api-client-id",
+    "PROTECTED_RESOURCE_GROUP_IDS": "/subscriptions/your-subscription-id/resourceGroups/just-in-time-access-rg"
   },
   "Host": {
     "LocalHttpPort": 7071,

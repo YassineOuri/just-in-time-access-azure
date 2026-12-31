@@ -1,11 +1,26 @@
 import { createJitAssignment } from "../azure/roleAssignments.js";
+import { isProtectedScope, loadProtectedScopes, misconfigured, scopeNotRequestable } from "./protectedScopes.js";
 import { validateRequest } from "./validateRequest.js";
 
 const HOUR_MS = 60 * 60 * 1000;
 
-export async function handleAccessRequest({ body, claims, context, create = createJitAssignment, now = () => new Date() }) {
+export async function handleAccessRequest({
+  body,
+  claims,
+  context,
+  create = createJitAssignment,
+  now = () => new Date(),
+  protectedScopes = loadProtectedScopes(),
+}) {
+  if (!protectedScopes) return misconfigured(context);
+
   const { errors, value } = validateRequest(body);
   if (errors) return { status: 400, jsonBody: { error: "invalid_request", fields: errors } };
+
+  if (isProtectedScope(value.scope, protectedScopes)) {
+    context.warn(`Request on protected scope refused: ${value.scope} by ${claims.oid}`);
+    return scopeNotRequestable;
+  }
 
   const expiresAt = new Date(now().getTime() + value.hours * HOUR_MS);
 
