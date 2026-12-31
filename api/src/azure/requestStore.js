@@ -21,3 +21,16 @@ export async function findPendingRequests(requesterId, container = getRequestsCo
     .fetchAll();
   return resources;
 }
+
+export async function listRequestsByRequester(requesterId, { pageSize, continuationToken }, container = getRequestsContainer()) {
+  const { resources, continuationToken: next } = await container.items
+    .query(
+      {
+        query: "SELECT * FROM c WHERE c.requesterId = @requesterId ORDER BY c.createdAt DESC",
+        parameters: [{ name: "@requesterId", value: requesterId }],
+      },
+      { partitionKey: requesterId, maxItemCount: pageSize, continuationToken }
+    )
+    .fetchNext();
+  return { items: resources, continuationToken: next ?? null };
+}

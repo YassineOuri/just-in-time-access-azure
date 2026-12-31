@@ -1,18 +1,8 @@
 import { findPendingRequests, saveRequest } from "../azure/requestStore.js";
-import { isSameRequest, newAccessRequest } from "./accessRequest.js";
+import { isSameRequest, newAccessRequest, publicRequest } from "./accessRequest.js";
 import { isProtectedScope, loadProtectedScopes, misconfigured, scopeNotRequestable } from "./protectedScopes.js";
 import { validateRequest } from "./validateRequest.js";
 
-const toResponse = (request, existing) => ({
-  id: request.id,
-  resource: request.resource,
-  roleName: request.roleName,
-  hours: request.hours,
-  status: request.status,
-  createdAt: request.createdAt,
-  requestExpiresAt: request.requestExpiresAt,
-  existing,
-});
 
 export async function handleAccessRequest({
   body,
@@ -40,7 +30,7 @@ export async function handleAccessRequest({
     const existing = (await findPending(claims.oid)).find(
       (pending) => isSameRequest(pending, request) && new Date(pending.requestExpiresAt) > requestedAt
     );
-    if (existing) return { status: 200, jsonBody: toResponse(existing, true) };
+    if (existing) return { status: 200, jsonBody: { ...publicRequest(existing, requestedAt), existing: true } };
 
     await save(request);
   } catch (e) {
@@ -49,5 +39,5 @@ export async function handleAccessRequest({
   }
 
   context.info(`JIT requested ${request.roleName} on ${request.resource} by ${request.requesterId} (request ${request.id}): ${request.justification}`);
-  return { status: 201, jsonBody: toResponse(request, false) };
+  return { status: 201, jsonBody: { ...publicRequest(request, requestedAt), existing: false } };
 }

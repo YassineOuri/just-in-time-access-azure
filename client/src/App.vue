@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { InteractionRequiredAuthError } from "@azure/msal-browser";
 import { msal } from "./auth/msal";
 import { loginRequest } from "./auth/msalConfig";
@@ -9,6 +9,7 @@ import { getMyGroups } from "./auth/graph";
 import { callApi } from "./auth/api";
 import { ROLES } from "./auth/roles";
 import AccessPicker from "./components/AccessPicker.vue";
+import MyRequests from "./components/MyRequests.vue";
 import ToastStack from "./components/ToastStack.vue";
 
 const result = ref(null);
@@ -18,8 +19,24 @@ const error = ref(null);
 const pending = ref(false);
 const signingIn = ref(false);
 const apiRoles = ref([]);
+const rolesLoaded = ref(false);
 
 const canRequest = computed(() => apiRoles.value.includes(ROLES.REQUESTER));
+
+const VIEWS = [
+  { id: "request", label: "Request access", icon: "M7 14a2 2 0 1 1 0-4 2 2 0 0 1 0 4Zm5.6-4A6 6 0 1 0 12.6 14H16v3h3v-3h2v-4h-8.4Z" },
+  { id: "my-requests", label: "My requests", icon: "M4 6h2v2H4V6Zm4 0h12v2H8V6Zm-4 5h2v2H4v-2Zm4 0h12v2H8v-2Zm-4 5h2v2H4v-2Zm4 0h12v2H8v-2Z" },
+];
+const viewFromHash = () => VIEWS.find((view) => `#${view.id}` === window.location.hash)?.id ?? "request";
+const currentView = ref(viewFromHash());
+const currentLabel = computed(() => VIEWS.find((view) => view.id === currentView.value).label);
+
+function navigate(id) {
+  currentView.value = id;
+}
+
+watch(currentView, (id) => history.replaceState(null, "", `#${id}`));
+window.addEventListener("hashchange", () => (currentView.value = viewFromHash()));
 
 const name = computed(() => result.value?.account?.name ?? "");
 const username = computed(() => result.value?.account?.username ?? "");
@@ -35,7 +52,8 @@ async function onSignedIn(authResult) {
       apiRoles.value = me.roles;
       console.info("GET /api/me", me);
     })
-    .catch((e) => console.warn("GET /api/me failed:", e.message));
+    .catch((e) => console.warn("GET /api/me failed:", e.message))
+    .finally(() => (rolesLoaded.value = true));
   groupsError.value = null;
   try {
     groups.value = await getMyGroups(authResult.account);
@@ -72,6 +90,7 @@ async function signOut() {
     result.value = null;
     groups.value = [];
     apiRoles.value = [];
+    rolesLoaded.value = false;
   } catch (e) {
     error.value = describeError(e);
   } finally {
@@ -96,55 +115,87 @@ onMounted(async () => {
 </script>
 
 <template>
-  <main class="page">
-    <section class="card" :class="{ wide: result }">
+  <div v-if="result" class="shell">
+    <aside class="sidebar">
+      <header class="brand">
+        <div class="logo" aria-hidden="true">
+          <svg viewBox="0 0 24 24"><path d="M12 2 4 5v6c0 5 3.4 9.4 8 11 4.6-1.6 8-6 8-11V5l-8-3Z" /></svg>
+        </div>
+        <span class="brand-name">Just-in-time access</span>
+      </header>
+
+      <nav class="nav" aria-label="Main">
+        <button
+          v-for="view in VIEWS"
+          :key="view.id"
+          class="nav-item"
+          :aria-current="currentView === view.id ? 'page' : undefined"
+          @click="navigate(view.id)"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="view.icon" /></svg>
+          {{ view.label }}
+        </button>
+      </nav>
+
+      <div class="sidebar-user">
+        <div class="user">
+          <div class="avatar">{{ initials }}</div>
+          <div>
+            <p class="name">{{ name }}</p>
+            <p class="muted small">{{ username }}</p>
+          </div>
+        </div>
+        <ul v-if="groups.length" class="chips chips-small" aria-label="Groups">
+          <li v-for="group in groups" :key="group.id" :title="group.id">{{ group.displayName ?? group.id }}</li>
+        </ul>
+        <p v-else-if="groupsError" class="muted small">Groups unavailable</p>
+        <button class="btn btn-secondary btn-small" :disabled="pending" @click="signOut">
+          <svg viewBox="0 0 24 24" aria-hidden="true" class="btn-icon"><path d="M10 17v-3H3v-4h7V7l5 5-5 5Zm9 4h-7v-2h7V5h-7V3h7a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2Z" /></svg>
+          Sign out
+        </button>
+      </div>
+    </aside>
+
+    <main class="content">
+      <h1 class="view-title">{{ currentLabel }}</h1>
+      <p v-if="error" class="alert" role="alert">
+        <strong>{{ error.code }}</strong> {{ error.text }}
+      </p>
+
+      <div v-if="!rolesLoaded" class="picker-loading" role="status">
+        <span class="spinner" aria-hidden="true" />
+        Checking your access…
+      </div>
+      <p v-else-if="!canRequest" class="notice">
+        Your account does not have the <strong>JIT.requester</strong> role. Ask an administrator to assign it in Entra ID (Enterprise applications → just-in-time-api).
+      </p>
+      <div v-else class="view">
+        <AccessPicker v-if="currentView === 'request'" :account="result.account" />
+        <MyRequests v-else :account="result.account" @navigate="navigate" />
+      </div>
+    </main>
+    <ToastStack />
+  </div>
+
+  <main v-else class="page">
+    <section class="card">
       <header class="brand">
         <div class="logo" aria-hidden="true">
           <svg viewBox="0 0 24 24"><path d="M12 2 4 5v6c0 5 3.4 9.4 8 11 4.6-1.6 8-6 8-11V5l-8-3Z" /></svg>
         </div>
         <h1>Just-in-time access</h1>
       </header>
-
-      <template v-if="result">
-        <div class="status"><span class="dot" />Logged in</div>
-        <div class="user">
-          <div class="avatar">{{ initials }}</div>
-          <div>
-            <p class="name">{{ name }}</p>
-            <p class="muted">{{ username }}</p>
-          </div>
-        </div>
-
-        <div>
-          <p class="label">Groups</p>
-          <p v-if="groupsError" class="muted">Could not load groups: {{ groupsError }}</p>
-          <ul v-else-if="groups.length" class="chips">
-            <li v-for="group in groups" :key="group.id" :title="group.id">
-              {{ group.displayName ?? group.id }}
-            </li>
-          </ul>
-          <p v-else class="muted">No groups</p>
-        </div>
-
-        <AccessPicker v-if="canRequest" :account="result.account" />
-
-        <button class="btn btn-secondary" :disabled="pending" @click="signOut">Sign out</button>
-      </template>
-
-      <template v-else>
-        <p class="muted">Sign in with your organisation account to continue.</p>
-        <button class="btn btn-primary" :disabled="pending" @click="signIn">
-          <svg class="ms" viewBox="0 0 21 21" aria-hidden="true">
-            <rect x="1" y="1" width="9" height="9" fill="#f25022" />
-            <rect x="11" y="1" width="9" height="9" fill="#7fba00" />
-            <rect x="1" y="11" width="9" height="9" fill="#00a4ef" />
-            <rect x="11" y="11" width="9" height="9" fill="#ffb900" />
-          </svg>
-          {{ signingIn ? "Waiting for Microsoft…" : "Sign in with Microsoft" }}
-        </button>
-        <p v-if="signingIn" class="muted hint">Closed the popup? Click again to restart.</p>
-      </template>
-
+      <p class="muted">Sign in with your organisation account to continue.</p>
+      <button class="btn btn-primary" :disabled="pending" @click="signIn">
+        <svg class="ms" viewBox="0 0 21 21" aria-hidden="true">
+          <rect x="1" y="1" width="9" height="9" fill="#f25022" />
+          <rect x="11" y="1" width="9" height="9" fill="#7fba00" />
+          <rect x="1" y="11" width="9" height="9" fill="#00a4ef" />
+          <rect x="11" y="11" width="9" height="9" fill="#ffb900" />
+        </svg>
+        {{ signingIn ? "Waiting for Microsoft…" : "Sign in with Microsoft" }}
+      </button>
+      <p v-if="signingIn" class="muted hint">Closed the popup? Click again to restart.</p>
       <p v-if="error" class="alert" role="alert">
         <strong>{{ error.code }}</strong> {{ error.text }}
       </p>

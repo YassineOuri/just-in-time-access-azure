@@ -112,7 +112,8 @@ The client port is fixed (`strictPort`) because it is part of the registered red
 | `src/auth/msal.js` | The single `PublicClientApplication` instance |
 | `src/main.js` | Awaits `msal.initialize()` before mounting Vue |
 | `redirect.html` | MSAL v5 redirect bridge: receives the popup response and forwards it to the main window |
-| `src/App.vue` | Sign in (`loginPopup`), session restore on load (`acquireTokenSilent`), sign out of the app only (`clearCache`) |
+| `src/App.vue` | Sign in (`loginPopup`), session restore on load (`acquireTokenSilent`), sign out of the app only (`clearCache`); signed-in layout: sidebar (Request access, My requests, user and Sign out at the bottom) and the current view (`#request`, `#my-requests`) |
+| `src/components/MyRequests.vue` | The user's requests from `GET /api/me/requests`: status chip, dates, Load more (continuation token), Refresh |
 | `src/auth/graph.js` | Reads the user's groups from Microsoft Graph (`GET /me/memberOf`) |
 | `src/auth/api.js` | Gets a token for the API (`access_as_user`) and calls it |
 | `src/azure/resourceTypes.js` | Readable names for Azure resource types (`Microsoft.Web/sites` + `kind` → Function App / Web App / Logic App) |
@@ -146,6 +147,7 @@ Sign out clears this app's token cache only; the Microsoft session stays active,
 | `src/azure/cosmos.js`, `src/azure/requestStore.js` | Cosmos DB client (emulator key locally, managed identity in Azure); save a request, list a requester's pending requests (single partition) |
 | `src/azure/roleAssignments.js` | Creates the Azure role assignment, expiry stored in its description (`jit:v1;expiresAt=…;requestedBy=…`); used again once approval exists |
 | `src/jit/protectedScopes.js` | Reads `PROTECTED_RESOURCE_GROUP_IDS`, matches scopes against it (case-insensitive, resource group and everything inside), `misconfigured` / `scope_not_requestable` responses |
+| `src/functions/myRequests.js`, `src/jit/listMyRequests.js` | `GET /api/me/requests?continuationToken=…`: the caller's own requests (from the token's `oid`, single partition), newest first, 20 per page; a pending request past its 24 h is shown as `expired`; requires `JIT.requester` |
 | `src/functions/requests.js` | `POST /api/requests`: requires `JIT.requester`; body `{ subscriptionId, resourceGroup, resourceId?, roleId, hours, justification }` |
 | `src/jit/expiry.js` | Reads the expiry from a `jit:` description and selects the assignments to remove (expired or unreadable expiry) |
 | `src/jit/cleanup.js` | Lists assignments per subscription, deletes the selected ones one by one, logs a summary |

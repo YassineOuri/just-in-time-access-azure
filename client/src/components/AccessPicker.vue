@@ -2,6 +2,7 @@
 import { computed, onMounted, ref, watch } from "vue";
 import { callApi } from "../auth/api";
 import { resourceTypeLabel } from "../azure/resourceTypes";
+import { formatDate, scopeName } from "../ui/format";
 import { showToast } from "../ui/toasts";
 
 const props = defineProps({ account: { type: Object, required: true } });
@@ -107,8 +108,6 @@ watch([subscriptionId, resourceGroup, resourceId, roleId, hours, justification],
   serverFieldErrors.value = [];
 });
 
-const scopeName = (scope) => scope.split("/").pop();
-const formatDate = (iso) => new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 
 function showRequestToast(request) {
   const what = `${request.roleName} on ${scopeName(request.resource)} for ${request.hours} h`;
@@ -175,8 +174,6 @@ watch(resourceGroup, async (name) => {
 
 <template>
   <section class="picker">
-    <p class="label">Request access</p>
-
     <div v-if="initializing" class="picker-loading" role="status">
       <span class="spinner" aria-hidden="true" />
       Loading subscriptions…
