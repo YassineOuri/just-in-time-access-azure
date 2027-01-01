@@ -1,11 +1,11 @@
 import { listRequestsByRequester } from "../azure/requestStore.js";
+import { isContinuationToken } from "../http/validate.js";
 import { publicRequest } from "./accessRequest.js";
 
 export const PAGE_SIZE = 20;
-const MAX_CONTINUATION_LENGTH = 4096;
 
 export async function listMyRequests({ claims, continuationToken, context, list = listRequestsByRequester, now = () => new Date() }) {
-  if (continuationToken !== null && (continuationToken === "" || continuationToken.length > MAX_CONTINUATION_LENGTH)) {
+  if (!isContinuationToken(continuationToken)) {
     return { status: 400, jsonBody: { error: "invalid_continuation_token" } };
   }
 

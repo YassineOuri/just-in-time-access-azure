@@ -1,14 +1,21 @@
 import { randomUUID } from "node:crypto";
 
 export const REQUEST_TTL_HOURS = 24;
-export const STATUS = { PENDING: "pending", EXPIRED: "expired" };
+export const STATUS = {
+  PENDING: "pending",
+  APPROVING: "approving",
+  ACTIVE: "active",
+  REJECTED: "rejected",
+  EXPIRED: "expired",
+};
 
 const HOUR_MS = 60 * 60 * 1000;
 
-export function newAccessRequest({ subscriptionId, value, requesterId, now, id = randomUUID() }) {
+export function newAccessRequest({ subscriptionId, value, requesterId, requesterName, now, id = randomUUID() }) {
   return {
     id,
     requesterId,
+    requesterName: requesterName ?? null,
     subscriptionId,
     resource: value.scope,
     roleId: value.role.id,
@@ -17,6 +24,9 @@ export function newAccessRequest({ subscriptionId, value, requesterId, now, id =
     justification: value.justification,
     status: STATUS.PENDING,
     reviewerId: null,
+    reviewerName: null,
+    reviewedAt: null,
+    rejectionReason: null,
     isNotificationSent: false,
     createdAt: now.toISOString(),
     requestExpiresAt: new Date(now.getTime() + REQUEST_TTL_HOURS * HOUR_MS).toISOString(),
@@ -44,5 +54,18 @@ export function publicRequest(request, now) {
     createdAt: request.createdAt,
     requestExpiresAt: request.requestExpiresAt,
     accessExpiresAt: request.accessExpiresAt ?? null,
+    reviewerName: request.reviewerName ?? null,
+    reviewedAt: request.reviewedAt ?? null,
+    rejectionReason: request.rejectionReason ?? null,
+  };
+}
+
+export function reviewerView(request, now) {
+  return {
+    ...publicRequest(request, now),
+    requesterId: request.requesterId,
+    requesterName: request.requesterName ?? null,
+    subscriptionId: request.subscriptionId,
+    justification: request.justification,
   };
 }

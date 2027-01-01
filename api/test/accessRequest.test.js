@@ -9,10 +9,11 @@ const value = { scope, role: reader, hours: 2, justification: "Investigate incid
 const now = new Date("2026-12-31T10:00:00Z");
 
 test("builds a pending request owned by the token's user", () => {
-  const request = newAccessRequest({ subscriptionId: sub, value, requesterId: "user-oid", now, id: "req-1" });
+  const request = newAccessRequest({ subscriptionId: sub, value, requesterId: "user-oid", requesterName: "Alex Martin", now, id: "req-1" });
   assert.deepEqual(request, {
     id: "req-1",
     requesterId: "user-oid",
+    requesterName: "Alex Martin",
     subscriptionId: sub,
     resource: scope,
     roleId: reader.id,
@@ -21,6 +22,9 @@ test("builds a pending request owned by the token's user", () => {
     justification: "Investigate incident #123",
     status: "pending",
     reviewerId: null,
+    reviewerName: null,
+    reviewedAt: null,
+    rejectionReason: null,
     isNotificationSent: false,
     createdAt: "2026-12-31T10:00:00.000Z",
     requestExpiresAt: "2027-01-01T10:00:00.000Z",

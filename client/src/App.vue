@@ -9,6 +9,7 @@ import { getMyGroups } from "./auth/graph";
 import { callApi } from "./auth/api";
 import { ROLES } from "./auth/roles";
 import AccessPicker from "./components/AccessPicker.vue";
+import Approvals from "./components/Approvals.vue";
 import MyRequests from "./components/MyRequests.vue";
 import ToastStack from "./components/ToastStack.vue";
 
@@ -21,21 +22,37 @@ const signingIn = ref(false);
 const apiRoles = ref([]);
 const rolesLoaded = ref(false);
 
-const canRequest = computed(() => apiRoles.value.includes(ROLES.REQUESTER));
+const approvalCount = ref(null);
 
 const VIEWS = [
-  { id: "request", label: "Request access", icon: "M7 14a2 2 0 1 1 0-4 2 2 0 0 1 0 4Zm5.6-4A6 6 0 1 0 12.6 14H16v3h3v-3h2v-4h-8.4Z" },
-  { id: "my-requests", label: "My requests", icon: "M4 6h2v2H4V6Zm4 0h12v2H8V6Zm-4 5h2v2H4v-2Zm4 0h12v2H8v-2Zm-4 5h2v2H4v-2Zm4 0h12v2H8v-2Z" },
+  { id: "request", role: ROLES.REQUESTER, label: "Request access", icon: "M7 14a2 2 0 1 1 0-4 2 2 0 0 1 0 4Zm5.6-4A6 6 0 1 0 12.6 14H16v3h3v-3h2v-4h-8.4Z" },
+  { id: "my-requests", role: ROLES.REQUESTER, label: "My requests", icon: "M4 6h2v2H4V6Zm4 0h12v2H8V6Zm-4 5h2v2H4v-2Zm4 0h12v2H8v-2Zm-4 5h2v2H4v-2Zm4 0h12v2H8v-2Z" },
+  { id: "approvals", role: ROLES.APPROVER, label: "Approvals", icon: "M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4L9 16.2Z" },
 ];
-const viewFromHash = () => VIEWS.find((view) => `#${view.id}` === window.location.hash)?.id ?? "request";
+const visibleViews = computed(() => VIEWS.filter((view) => apiRoles.value.includes(view.role)));
+const viewFromHash = () => window.location.hash.slice(1);
 const currentView = ref(viewFromHash());
-const currentLabel = computed(() => VIEWS.find((view) => view.id === currentView.value).label);
+const activeView = computed(() => visibleViews.value.find((view) => view.id === currentView.value) ?? visibleViews.value[0] ?? null);
+
+const approvalBadge = computed(() => {
+  if (!approvalCount.value?.count) return null;
+  return `${approvalCount.value.count}${approvalCount.value.more ? "+" : ""}`;
+});
+
+function loadApprovalCount(account) {
+  callApi("/api/approvals", account)
+    .then((page) => (approvalCount.value = { count: page.items.length, more: Boolean(page.continuationToken) }))
+    .catch((e) => console.warn("GET /api/approvals failed:", e.message));
+}
 
 function navigate(id) {
   currentView.value = id;
 }
 
-watch(currentView, (id) => history.replaceState(null, "", `#${id}`));
+watch(
+  () => activeView.value?.id,
+  (id) => id && history.replaceState(null, "", `#${id}`)
+);
 window.addEventListener("hashchange", () => (currentView.value = viewFromHash()));
 
 const name = computed(() => result.value?.account?.name ?? "");
@@ -50,6 +67,7 @@ async function onSignedIn(authResult) {
   callApi("/api/me", authResult.account)
     .then((me) => {
       apiRoles.value = me.roles;
+      if (me.roles.includes(ROLES.APPROVER)) loadApprovalCount(authResult.account);
       console.info("GET /api/me", me);
     })
     .catch((e) => console.warn("GET /api/me failed:", e.message))
@@ -90,6 +108,7 @@ async function signOut() {
     result.value = null;
     groups.value = [];
     apiRoles.value = [];
+    approvalCount.value = null;
     rolesLoaded.value = false;
   } catch (e) {
     error.value = describeError(e);
@@ -126,14 +145,15 @@ onMounted(async () => {
 
       <nav class="nav" aria-label="Main">
         <button
-          v-for="view in VIEWS"
+          v-for="view in visibleViews"
           :key="view.id"
           class="nav-item"
-          :aria-current="currentView === view.id ? 'page' : undefined"
+          :aria-current="activeView?.id === view.id ? 'page' : undefined"
           @click="navigate(view.id)"
         >
           <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="view.icon" /></svg>
           {{ view.label }}
+          <span v-if="view.id === 'approvals' && approvalBadge" class="nav-badge" :aria-label="`${approvalBadge} pending`">{{ approvalBadge }}</span>
         </button>
       </nav>
 
@@ -157,7 +177,7 @@ onMounted(async () => {
     </aside>
 
     <main class="content">
-      <h1 class="view-title">{{ currentLabel }}</h1>
+      <h1 v-if="activeView" class="view-title">{{ activeView.label }}</h1>
       <p v-if="error" class="alert" role="alert">
         <strong>{{ error.code }}</strong> {{ error.text }}
       </p>
@@ -166,12 +186,13 @@ onMounted(async () => {
         <span class="spinner" aria-hidden="true" />
         Checking your access…
       </div>
-      <p v-else-if="!canRequest" class="notice">
-        Your account does not have the <strong>JIT.requester</strong> role. Ask an administrator to assign it in Entra ID (Enterprise applications → just-in-time-api).
+      <p v-else-if="!activeView" class="notice">
+        Your account has no role in this app. Ask an administrator to assign <strong>JIT.requester</strong> or <strong>JIT.approver</strong> in Entra ID (Enterprise applications → just-in-time-api).
       </p>
       <div v-else class="view">
-        <AccessPicker v-if="currentView === 'request'" :account="result.account" />
-        <MyRequests v-else :account="result.account" @navigate="navigate" />
+        <AccessPicker v-if="activeView.id === 'request'" :account="result.account" />
+        <MyRequests v-else-if="activeView.id === 'my-requests'" :account="result.account" @navigate="navigate" />
+        <Approvals v-else :account="result.account" @count="approvalCount = $event" />
       </div>
     </main>
     <ToastStack />

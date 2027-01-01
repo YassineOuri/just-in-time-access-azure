@@ -34,3 +34,49 @@ export async function listRequestsByRequester(requesterId, { pageSize, continuat
     .fetchNext();
   return { items: resources, continuationToken: next ?? null };
 }
+
+export async function getRequest(id, requesterId, container = getRequestsContainer()) {
+  const { resource, etag } = await container.item(id, requesterId).read();
+  return resource ? { request: resource, etag } : null;
+}
+
+export async function replaceRequest(request, etag, container = getRequestsContainer()) {
+  const { resource, etag: newEtag } = await container
+    .item(request.id, request.requesterId)
+    .replace(request, { accessCondition: { type: "IfMatch", condition: etag } });
+  return { request: resource, etag: newEtag };
+}
+
+export async function listPendingForReviewer(reviewerId, now, { pageSize, continuationToken }, container = getRequestsContainer()) {
+  const { resources, continuationToken: next } = await container.items
+    .query(
+      {
+        query:
+          "SELECT * FROM c WHERE c.status = @status AND c.requesterId != @reviewerId AND c.requestExpiresAt > @now ORDER BY c.createdAt ASC",
+        parameters: [
+          { name: "@status", value: STATUS.PENDING },
+          { name: "@reviewerId", value: reviewerId },
+          { name: "@now", value: now.toISOString() },
+        ],
+      },
+      { maxItemCount: pageSize, continuationToken }
+    )
+    .fetchNext();
+  return { items: resources, continuationToken: next ?? null };
+}
+
+const DUE_FIELDS = new Set(["reviewedAt", "accessExpiresAt", "requestExpiresAt"]);
+
+export async function listRequestsDue(status, field, before, container = getRequestsContainer()) {
+  if (!DUE_FIELDS.has(field)) throw new Error(`Unsupported due field ${field}`);
+  const { resources } = await container.items
+    .query({
+      query: `SELECT * FROM c WHERE c.status = @status AND c.${field} <= @before`,
+      parameters: [
+        { name: "@status", value: status },
+        { name: "@before", value: before.toISOString() },
+      ],
+    })
+    .fetchAll();
+  return resources;
+}

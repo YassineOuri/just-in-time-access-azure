@@ -24,7 +24,13 @@ export async function handleAccessRequest({
   }
 
   const requestedAt = now();
-  const request = newAccessRequest({ subscriptionId: body.subscriptionId, value, requesterId: claims.oid, now: requestedAt });
+  const request = newAccessRequest({
+    subscriptionId: body.subscriptionId,
+    value,
+    requesterId: claims.oid,
+    requesterName: claims.name,
+    now: requestedAt,
+  });
 
   try {
     const existing = (await findPending(claims.oid)).find(

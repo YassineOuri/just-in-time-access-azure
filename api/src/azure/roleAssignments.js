@@ -30,13 +30,25 @@ export async function deleteRoleAssignment(assignmentId) {
   await client.roleAssignments.deleteById(assignmentId);
 }
 
-export async function createJitAssignment({ subscriptionId, scope, roleId, principalId, expiresAt }) {
+export async function createJitAssignment({ subscriptionId, scope, roleId, principalId, expiresAt, name = randomUUID() }) {
   const client = new AuthorizationManagementClient(getCredential(), subscriptionId);
-  const assignment = await client.roleAssignments.create(scope, randomUUID(), {
+  const assignment = await client.roleAssignments.create(scope, name, {
     roleDefinitionId: `/subscriptions/${subscriptionId}/providers/Microsoft.Authorization/roleDefinitions/${roleId}`,
     principalId,
     principalType: "User",
     description: jitDescription({ expiresAt, requestedBy: principalId }),
   });
   return { id: assignment.id, scope: assignment.scope ?? scope, expiresAt };
+}
+
+export async function findRoleAssignment(assignmentId) {
+  const subscriptionId = assignmentId.split("/")[2];
+  const client = new AuthorizationManagementClient(getCredential(), subscriptionId);
+  try {
+    const assignment = await client.roleAssignments.getById(assignmentId);
+    return { id: assignment.id, principalId: assignment.principalId, description: assignment.description };
+  } catch (e) {
+    if (e.statusCode === 404) return null;
+    throw e;
+  }
 }

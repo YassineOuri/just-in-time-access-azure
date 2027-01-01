@@ -8,6 +8,7 @@ const emit = defineEmits(["navigate"]);
 
 const STATUS_LABELS = {
   pending: "Pending approval",
+  approving: "Approving",
   expired: "Expired",
   approved: "Approved",
   active: "Active",
@@ -85,6 +86,12 @@ onMounted(load);
             {{ request.hours }} h · requested {{ formatDate(request.createdAt) }}
             <template v-if="request.status === 'pending'"> · awaits approval until {{ formatDate(request.requestExpiresAt) }}</template>
             <template v-else-if="request.accessExpiresAt"> · access until {{ formatDate(request.accessExpiresAt) }}</template>
+          </p>
+          <p v-if="request.status === 'rejected'" class="request-reason">
+            Rejected<template v-if="request.reviewerName"> by {{ request.reviewerName }}</template><template v-if="request.reviewedAt">, {{ formatDate(request.reviewedAt) }}</template><template v-if="request.rejectionReason">: {{ request.rejectionReason }}</template>
+          </p>
+          <p v-else-if="request.status === 'active' && request.reviewerName" class="request-reason request-reason-ok">
+            Approved by {{ request.reviewerName }}
           </p>
         </div>
         <span class="status-chip" :class="`status-${request.status}`">{{ STATUS_LABELS[request.status] ?? request.status }}</span>
