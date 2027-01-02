@@ -63,6 +63,20 @@ Chosen: **resend from the sweep**, for reliability: the flag is checked on every
 
 Chosen: **dynamic**.
 
+### Decision: read the approvers from Graph for every message
+
+The notification function needs two Graph calls: who is assigned `JIT.approver` on the API's enterprise application (`GET /servicePrincipals/{api}/appRoleAssignedTo`), then their email addresses (`GET /users`). The least privileged application permissions are `Application.Read.All` and `User.ReadBasic.All` (display name, names, email address, photo), both with admin consent, granted to the Function App's managed identity.
+
+| Option | Effect |
+|---|---|
+| **For every message** | Always current: someone who loses the role gets no more emails from the next request; no state to keep; two Graph calls per notification |
+| Cache per instance (e.g. 10 minutes) | Far fewer calls; role changes take up to the cache lifetime to apply, and Flex instances come and go, so the cache is often cold anyway |
+| List kept in Cosmos DB, refreshed by the timer | No Graph call while sending and an auditable list; a new document type to keep in sync, with the same delay |
+
+Chosen: **for every message**. At this volume freshness matters more than the calls saved; a cache can be added in front of the same function if the number of requests grows.
+
+Rules applied to the list: only assignments to users count (the free tier cannot assign app roles to groups), the requester is left out, and approvers without an email address are skipped with a warning. When nobody is left, the message is completed with a warning instead of being retried, since a retry would find the same list.
+
 ## Still open
 
 - **Email delivery**: Azure Communication Services Email or Microsoft Graph `sendMail`.

@@ -222,6 +222,9 @@ Every write is conditional on the document's ETag, so a request changed meanwhil
 **Notifications**
 - **A notification can be sent twice.** If the message reaches Service Bus but recording `isNotificationSent` fails, the sweep sends it again; the Basic tier has no duplicate detection. The notification function will skip requests that are no longer pending, but two emails for the same pending request remain possible.
 - **Locally, the app and the deployed function share the same queue.** Both consume it; stop one while testing the other.
+- **Approvers are looked up in Microsoft Graph for every notification**, two calls each, with no cache. Fine at this volume; a cache in front of the lookup is the next step if requests grow to hundreds a minute.
+- **A role assigned or removed moments ago may be missed.** Graph's list of app role assignments is eventually consistent, like the ARM role assignment lists.
+- **Approvers without an email address in Entra ID are skipped**, with a warning in the logs.
 
 **History and audit**
 - **A failed approval leaves no trace in the reviewer's history.** When Azure refuses the grant, the request goes back to `pending` and its reviewer is cleared; the attempt remains only in the logs (`Role assignment failed…`).
