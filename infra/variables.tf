@@ -51,3 +51,15 @@ variable "cosmos_account_name" {
   default     = "cosmos-jit"
   description = "Globally unique, 3-44 lowercase letters, digits and hyphens; the endpoint is https://<name>.documents.azure.com"
 }
+
+variable "service_bus_namespace_name" {
+  type        = string
+  default     = "sb-jit"
+  description = "Globally unique, 6-50 letters, digits and hyphens, starting with a letter and not ending with a hyphen; the host is <name>.servicebus.windows.net"
+}
+
+variable "service_bus_queue_name" {
+  type        = string
+  default     = "jit-requests"
+  description = "Queue the API publishes new requests to; the notification function reads its name from the SERVICE_BUS_QUEUE_NAME app setting"
+}

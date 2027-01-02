@@ -43,6 +43,7 @@ function harness({ original = grant(), extensions = [], create } = {}) {
         writes.push({ id: doc.id, status: doc.status, etag, doc });
         return { request: doc, etag: "next" };
       },
+      publish: async () => {},
       create:
         create ??
         (async (args) => {
@@ -168,4 +169,18 @@ test("two automatic extensions at once: only one reaches Azure", async () => {
 
   assert.equal(h.calls.length, 1);
   assert.deepEqual(responses.map((r) => r.jsonBody.existing).sort(), [false, true]);
+});
+
+test("a pending extension is queued for notification, an automatic one is not", async () => {
+  const published = [];
+  const pending = harness();
+  pending.deps.publish = async (request) => published.push(request.status);
+  await extend(pending, { body: { ...body, hours: 2 } });
+
+  const automatic = harness();
+  automatic.deps.publish = async (request) => published.push(request.status);
+  await extend(automatic);
+
+  assert.deepEqual(published, ["pending"]);
+  assert.equal(pending.writes.at(-1).doc.isNotificationSent, true);
 });

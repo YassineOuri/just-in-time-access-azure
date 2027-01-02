@@ -1,7 +1,9 @@
-import { getRequest, listRequestsDue, replaceRequest } from "../azure/requestStore.js";
+import { getRequest, listRequestsDue, listUnnotifiedPending, replaceRequest } from "../azure/requestStore.js";
 import { findRoleAssignment } from "../azure/roleAssignments.js";
+import { notificationsConfigured, publishPendingRequest } from "../azure/serviceBus.js";
 import { STATUS, isExtension } from "./accessRequest.js";
 import { parseJitDescription } from "./expiry.js";
+import { NOTIFY_RETRY_AFTER_MINUTES } from "./notifications.js";
 import { completeApproval, expire, rollbackApproval } from "./review.js";
 
 export const STUCK_APPROVAL_MINUTES = 5;
@@ -12,6 +14,9 @@ const defaults = {
   replace: replaceRequest,
   findAssignment: findRoleAssignment,
   get: getRequest,
+  listUnnotified: listUnnotifiedPending,
+  publish: publishPendingRequest,
+  notificationsConfigured,
   now: () => new Date(),
 };
 
@@ -23,7 +28,7 @@ const assignmentEnd = (assignment) => parseJitDescription(assignment?.descriptio
 export async function sweepRequests(context, overrides = {}) {
   const deps = { ...defaults, ...overrides };
   const now = deps.now();
-  const summary = { activated: 0, reopened: 0, expired: 0, skipped: 0, failed: 0 };
+  const summary = { activated: 0, reopened: 0, expired: 0, notified: 0, skipped: 0, failed: 0 };
 
   const save = async (request, next, outcome, message) => {
     try {
@@ -99,6 +104,28 @@ export async function sweepRequests(context, overrides = {}) {
   await phase(STATUS.PENDING, "requestExpiresAt", now, (request) =>
     save(request, expire(request), "expired", `Sweep expired unreviewed request ${request.id}`)
   );
+
+  if (!deps.notificationsConfigured()) {
+    context.warn("Sweep skipped notifications: Service Bus is not configured");
+  } else {
+    let unnotified = [];
+    try {
+      unnotified = await deps.listUnnotified(new Date(now.getTime() - NOTIFY_RETRY_AFTER_MINUTES * MINUTE_MS), now);
+    } catch (e) {
+      summary.failed++;
+      context.error(`Sweep could not list unnotified requests: ${e.message}`);
+    }
+    for (const request of unnotified) {
+      try {
+        await deps.publish(request);
+      } catch (e) {
+        summary.failed++;
+        context.error(`Sweep could not queue the notification for request ${request.id}: ${e.message}`);
+        continue;
+      }
+      await save(request, { ...request, isNotificationSent: true }, "notified", `Sweep queued the notification for request ${request.id}`);
+    }
+  }
 
   context.info(`JIT sweep: ${JSON.stringify(summary)}`);
   return summary;

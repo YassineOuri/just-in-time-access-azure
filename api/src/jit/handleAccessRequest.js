@@ -1,7 +1,9 @@
-import { findPendingRequests, saveRequest } from "../azure/requestStore.js";
+import { findPendingRequests, replaceRequest, saveRequest } from "../azure/requestStore.js";
 import { listAssignmentsCovering } from "../azure/roleAssignments.js";
+import { publishPendingRequest } from "../azure/serviceBus.js";
 import { isSameRequest, newAccessRequest, publicRequest } from "./accessRequest.js";
 import { findExistingAccess } from "./existingAccess.js";
+import { queueNotification } from "./notifications.js";
 import { isProtectedScope, loadProtectedScopes, misconfigured, scopeNotRequestable } from "./protectedScopes.js";
 import { validateRequest } from "./validateRequest.js";
 
@@ -13,6 +15,8 @@ export async function handleAccessRequest({
   findPending = findPendingRequests,
   save = saveRequest,
   listCovering = listAssignmentsCovering,
+  publish = publishPendingRequest,
+  replace = replaceRequest,
   now = () => new Date(),
   protectedScopes = loadProtectedScopes(),
 }) {
@@ -58,13 +62,15 @@ export async function handleAccessRequest({
     return { status: 409, jsonBody: { error: "already_assigned", ...access } };
   }
 
+  let etag;
   try {
-    await save(request);
+    ({ etag } = (await save(request)) ?? {});
   } catch (e) {
     context.error(`Request store failed (${e.code ?? "no status"}): ${e.message}`);
     return { status: 502, jsonBody: { error: "request_store_unavailable" } };
   }
 
   context.info(`JIT requested ${request.roleName} on ${request.resource} by ${request.requesterId} (request ${request.id}): ${request.justification}`);
+  await queueNotification({ request, etag, publish, replace, context });
   return { status: 201, jsonBody: { ...publicRequest(request, requestedAt), existing: false } };
 }

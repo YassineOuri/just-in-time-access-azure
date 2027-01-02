@@ -59,3 +59,15 @@ resource "azurerm_cosmosdb_sql_role_assignment" "api_data_contributor" {
   principal_id        = azurerm_function_app_flex_consumption.api.identity[0].principal_id
   scope               = azurerm_cosmosdb_account.jit.id
 }
+
+resource "azurerm_role_assignment" "api_service_bus_sender" {
+  scope                = azurerm_servicebus_queue.access_requests.id
+  role_definition_name = "Azure Service Bus Data Sender"
+  principal_id         = azurerm_function_app_flex_consumption.api.identity[0].principal_id
+}
+
+resource "azurerm_role_assignment" "api_service_bus_receiver" {
+  scope                = azurerm_servicebus_queue.access_requests.id
+  role_definition_name = "Azure Service Bus Data Receiver"
+  principal_id         = azurerm_function_app_flex_consumption.api.identity[0].principal_id
+}

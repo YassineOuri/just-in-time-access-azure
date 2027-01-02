@@ -129,3 +129,18 @@ export async function listReviewedBy(reviewerId, { outcome, pageSize, continuati
     )
   );
 }
+
+export async function listUnnotifiedPending(createdBefore, now, container = getRequestsContainer()) {
+  const { resources } = await container.items
+    .query({
+      query:
+        "SELECT * FROM c WHERE c.status = @pending AND c.isNotificationSent = false AND c.createdAt <= @createdBefore AND c.requestExpiresAt > @now",
+      parameters: [
+        { name: "@pending", value: STATUS.PENDING },
+        { name: "@createdBefore", value: createdBefore.toISOString() },
+        { name: "@now", value: now.toISOString() },
+      ],
+    })
+    .fetchAll();
+  return resources ?? [];
+}

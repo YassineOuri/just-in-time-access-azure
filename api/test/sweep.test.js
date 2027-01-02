@@ -125,7 +125,7 @@ test("skips a request changed by someone else and keeps going after errors", asy
   });
   const summary = await sweepRequests(context, h.deps);
 
-  assert.deepEqual(summary, { activated: 0, reopened: 0, expired: 1, skipped: 1, failed: 1 });
+  assert.deepEqual(summary, { activated: 0, reopened: 0, expired: 1, notified: 0, skipped: 1, failed: 1 });
 });
 
 test("a failing listing does not stop the other phases", async () => {
@@ -176,4 +176,44 @@ test("an active request whose assignment was extended beyond it is expired", asy
   });
   await sweepRequests(context, h.deps);
   assert.deepEqual(h.writes.map((w) => `${w.next.id}:${w.next.status}`), ["ext-0:expired"]);
+});
+
+test("queues the notification of pending requests created more than two minutes ago and still unnotified", async () => {
+  const h = harness();
+  const waiting = doc({ id: "n1", status: "pending", isNotificationSent: false });
+  const published = [];
+  let listedWith;
+  h.deps.notificationsConfigured = () => true;
+  h.deps.listUnnotified = async (createdBefore, at) => {
+    listedWith = [createdBefore.toISOString(), at.toISOString()];
+    return [waiting];
+  };
+  h.deps.publish = async (request) => published.push(request.id);
+  const summary = await sweepRequests(context, h.deps);
+
+  assert.deepEqual(listedWith, ["2027-01-01T11:58:00.000Z", "2027-01-01T12:00:00.000Z"]);
+  assert.deepEqual(published, ["n1"]);
+  assert.equal(h.writes[0].next.isNotificationSent, true);
+  assert.equal(h.writes[0].etag, "etag-1");
+  assert.equal(summary.notified, 1);
+});
+
+test("a notification Service Bus refuses stays unsent for the next run", async () => {
+  const h = harness();
+  h.deps.notificationsConfigured = () => true;
+  h.deps.listUnnotified = async () => [doc({ id: "n1", status: "pending", isNotificationSent: false })];
+  h.deps.publish = async () => {
+    throw new Error("unauthorized");
+  };
+  const summary = await sweepRequests(context, h.deps);
+
+  assert.equal(h.writes.length, 0);
+  assert.equal(summary.failed, 1);
+});
+
+test("skips notifications entirely when Service Bus is not configured", async () => {
+  const h = harness();
+  h.deps.notificationsConfigured = () => false;
+  h.deps.listUnnotified = async () => assert.fail("must not list");
+  assert.equal((await sweepRequests(context, h.deps)).notified, 0);
 });

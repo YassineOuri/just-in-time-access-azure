@@ -35,6 +35,8 @@ const handle = (overrides = {}) => {
     findPending: s.findPending,
     save: s.save,
     listCovering: async () => [],
+    publish: async () => {},
+    replace: async () => {},
     ...overrides,
   });
 };
@@ -164,4 +166,35 @@ test("an identical pending request is returned before Azure is asked", async () 
   const s = store([pending()]);
   const listCovering = async () => assert.fail("Azure must not be called");
   assert.equal((await handle({ store: s, listCovering })).status, 200);
+});
+
+test("queues the notification after saving and records it with the saved ETag", async () => {
+  const calls = [];
+  const s = {
+    findPending: async () => [],
+    save: async (request) => {
+      calls.push(`save:${request.id}`);
+      return { request, etag: "etag-1" };
+    },
+  };
+  const response = await handle({
+    store: s,
+    publish: async (request) => calls.push(`publish:${request.id}`),
+    replace: async (doc, etag) => calls.push(`replace:${doc.isNotificationSent}@${etag}`),
+  });
+
+  const id = response.jsonBody.id;
+  assert.deepEqual(calls, [`save:${id}`, `publish:${id}`, "replace:true@etag-1"]);
+});
+
+test("a failed notification does not fail the request", async () => {
+  const s = store();
+  const response = await handle({
+    store: s,
+    publish: async () => {
+      throw new Error("Service Bus unreachable");
+    },
+  });
+  assert.equal(response.status, 201);
+  assert.equal(s.saved[0].isNotificationSent, false);
 });

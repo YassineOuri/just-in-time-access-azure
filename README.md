@@ -39,6 +39,7 @@ flowchart LR
       Func["func-jit-api<br/>Azure Functions (Flex)<br/>managed identity"]
       Cosmos[("cosmos-jit<br/>Cosmos DB, pk /requesterId")]
       Storage["stjit<br/>code + timer lock"]
+      SB[["sb-jit / jit-requests<br/>Service Bus queue (Basic)"]]
       AppI["appi-jit-api<br/>Application Insights"]
       LAW["log-jit-api<br/>Log Analytics"]
     end
@@ -52,6 +53,7 @@ flowchart LR
   Func == "requests, reviews" ==> Cosmos
   Func == "check, grant, extend, remove expired" ==> Targets
   Func --> Storage
+  Func == "pending request IDs" ==> SB
   Func -- "logs" --> AppI --> LAW
   Targets -. "audit" .-> Activity
 ```
@@ -63,6 +65,7 @@ Thick arrows are calls made as the Function App's managed identity. A diagram wi
 | `client/` (Vue 3, Vite, MSAL browser v5) | Sign-in, resource picker, request form, "My requests" with extensions, approver queue and review history, toasts |
 | `api/` (Azure Functions, Node 22, v4 model) | Validates Entra access tokens, lists resources, stores and reviews requests, grants and removes role assignments, cleanup timer |
 | Cosmos DB for NoSQL (free tier) | One document per request, partitioned by requester |
+| Service Bus (Basic tier) | Queue of pending request IDs waiting to be notified to approvers; keys disabled |
 | Managed identity | The only Azure identity the API uses: no secrets stored anywhere |
 | `infra/` (Terraform, azurerm 4) | Every Azure resource and role assignment above |
 
@@ -73,6 +76,7 @@ Thick arrows are calls made as the Function App's managed identity. A diagram wi
 | Reader | Each requestable subscription | Picker listings, cleanup scan |
 | Role Based Access Control Administrator, with an ABAC condition | Each requestable subscription | Create and delete only the 3 allowed roles, for users only |
 | Cosmos DB Built-in Data Contributor (data plane) | `cosmos-jit` account | Read and write request documents |
+| Azure Service Bus Data Sender and Data Receiver | The `jit-requests` queue only | Queue notifications, and read them in the notification function |
 
 ### Decisions
 
@@ -83,6 +87,7 @@ Thick arrows are calls made as the Function App's managed identity. A diagram wi
 | [3](docs/decisions/0003-access-request-document.md) | Request document; requests are stored `pending`, 24 h lifetime, duplicates return the existing request |
 | [4](docs/decisions/0004-approver-role-and-separation-of-duties.md) | `JIT.approver` app role, no self-approval, approval recorded before acting, ETag concurrency |
 | [5](docs/decisions/0005-existing-access-and-extensions.md) | Refuse requests for a role already held (direct, inherited, group) by asking Azure; extend a grant on the same assignment (automatic when short, at most 2); deterministic extension IDs instead of a lock; cleanup re-reads before deleting |
+| [6](docs/decisions/0006-reviewer-notifications-service-bus.md) | Reviewer notifications go through a Service Bus queue (Basic tier): persistent delivery with retries and dead-lettering, native trigger on Flex Consumption, fractions of a cent per month; Redis Pub/Sub rejected (hourly cost, no trigger on Flex, messages lost without a listener) |
 
 ## How it works
 
@@ -107,6 +112,15 @@ An extension is its own document (`kind: "extension"`) that follows the same `pe
 - The SPA signs in with a popup (`loginPopup`) and asks for a token for the API (`api://<api-client-id>/access_as_user`).
 - Every API endpoint verifies the token itself (signature against Entra's JWKS, issuer, audience, expiry, scope), then checks the app role it needs: 401 without a valid token, 403 without the role. Functions use `authLevel: "anonymous"` because the Bearer token replaces function keys.
 - The user's identity is always the token's `oid`, never a value from the request body or URL.
+
+### Reviewer notifications
+
+Approvers are told about new requests without opening the app ([decision 6](docs/decisions/0006-reviewer-notifications-service-bus.md)). The work is asynchronous so the requester never waits for an email:
+
+1. The request (or a pending extension) is saved in Cosmos DB with `isNotificationSent: false`.
+2. The API sends a message holding only its `id` and `requesterId` to the `jit-requests` Service Bus queue, then sets `isNotificationSent: true`. A failure here is logged and never fails the request.
+3. Every sweep run sends again for `pending` requests created more than 2 minutes ago and still at `false`: Cosmos DB is the outbox, so a message the API could not send is not lost.
+4. A queue-triggered function reads the request again from Cosmos DB, skips it if it is no longer `pending`, and notifies the users who hold `JIT.approver`, except the requester. Service Bus retries it up to 10 times, then moves it to the dead-letter queue. *(In progress; the email channel is still to be chosen.)*
 
 ### Access expiry
 
@@ -205,6 +219,10 @@ Every write is conditional on the document's ETag, so a request changed meanwhil
 - **Every submission calls Azure.** If role assignments cannot be read (throttling, outage), requests are refused until Azure answers.
 - **A grant approved in the last minutes may not be detected yet.** Listing role assignments in ARM is eventually consistent: observed in production, a developer re-requesting the same role 98 seconds after approval was accepted, and the same check refused it a few minutes later. The duplicate still cannot be granted (approval rejects it automatically with "Already assigned"), so the cost is a wasted review. Checking our own active grants in Cosmos DB first would close it; not done for now.
 
+**Notifications**
+- **A notification can be sent twice.** If the message reaches Service Bus but recording `isNotificationSent` fails, the sweep sends it again; the Basic tier has no duplicate detection. The notification function will skip requests that are no longer pending, but two emails for the same pending request remain possible.
+- **Locally, the app and the deployed function share the same queue.** Both consume it; stop one while testing the other.
+
 **History and audit**
 - **A failed approval leaves no trace in the reviewer's history.** When Azure refuses the grant, the request goes back to `pending` and its reviewer is cleared; the attempt remains only in the logs (`Role assignment failed…`).
 - **Automatic extensions belong to no approver.** They appear in the requester's "My requests" but in nobody's review history; the planned audit view will list them.
@@ -290,6 +308,8 @@ Locally the API runs as your `az login` identity (`DefaultAzureCredential`), so 
 | `API_CLIENT_ID` | Application (client) ID of `just-in-time-api` |
 | `AzureWebJobsStorage` | `UseDevelopmentStorage=true` locally (Azurite), the storage account connection string in Azure. Timer triggers need it for their schedule and lock |
 | `COSMOS_ENDPOINT` | `http://localhost:8081` locally (emulator), the account endpoint in Azure |
+| `ServiceBusConnection__fullyQualifiedNamespace` | The Service Bus host, e.g. `sb-jit.servicebus.windows.net`. No key: the API and the queue trigger sign in with the managed identity in Azure and with your `az login` locally, which needs Azure Service Bus Data Sender and Data Receiver on the queue. If it is missing, requests still work and notifications are skipped with a warning |
+| `SERVICE_BUS_QUEUE_NAME` | The queue name, `jit-requests` |
 | `COSMOS_KEY` | Local only: the emulator's well-known key. When set, the API uses it; otherwise it signs in with `DefaultAzureCredential` (the Azure account rejects keys) |
 | `PROTECTED_RESOURCE_GROUP_IDS` | Comma-separated full resource group IDs nobody can request access to, by default the app's own resource group. `none` to protect nothing on purpose. Missing, empty or malformed → listings and requests fail with `500 misconfigured` |
 

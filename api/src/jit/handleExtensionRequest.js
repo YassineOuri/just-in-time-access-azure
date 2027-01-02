@@ -1,9 +1,11 @@
 import { getRequest, listExtensions, replaceRequest, saveRequest } from "../azure/requestStore.js";
 import { createJitAssignment } from "../azure/roleAssignments.js";
+import { publishPendingRequest } from "../azure/serviceBus.js";
 import { isGuid } from "../http/validate.js";
 import { STATUS, isExtension, newExtensionRequest, publicRequest } from "./accessRequest.js";
 import { applyExtension } from "./extendAccess.js";
 import { AUTOMATIC_REVIEWER, extensionEnd, extensionId, parseExtensionBody, planExtension } from "./extensions.js";
+import { queueNotification } from "./notifications.js";
 import { loadProtectedScopes, misconfigured } from "./protectedScopes.js";
 import { grantRefusal, startApproval } from "./review.js";
 
@@ -22,6 +24,7 @@ export async function handleExtensionRequest({
   save = saveRequest,
   replace = replaceRequest,
   create = createJitAssignment,
+  publish = publishPendingRequest,
   now = () => new Date(),
   protectedScopes = loadProtectedScopes(),
 }) {
@@ -66,13 +69,15 @@ export async function handleExtensionRequest({
   };
 
   if (!plan.automatic) {
+    let etag;
     try {
-      await save(extension);
+      ({ etag } = await save(extension));
     } catch (e) {
       if (e.code === 409) return concurrent().catch((err) => storeUnavailable(context, err));
       return storeUnavailable(context, e);
     }
     context.info(`JIT extension requested for request ${params.id} by ${claims.oid} (extension ${extension.id}): ${extension.justification}`);
+    await queueNotification({ request: extension, etag, publish, replace, context });
     return { status: 201, jsonBody: { ...publicRequest(extension, at), existing: false, outcome: "pending" } };
   }
 
