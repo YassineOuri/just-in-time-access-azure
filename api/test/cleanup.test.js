@@ -11,9 +11,22 @@ const assignment = (id, description) => ({ id, principalId: "u1", scope: "/s", d
 const expired = (id) => assignment(id, `jit:v1;expiresAt=2026-12-25T11:00:00.000Z;requestedBy=u1`);
 const future = (id) => assignment(id, `jit:v1;expiresAt=2026-12-25T13:00:00.000Z;requestedBy=u1`);
 
+function run(ctx, overrides) {
+  const listed = new Map();
+  return removeExpiredAssignments(ctx, {
+    findAssignment: async (id) => listed.get(id) ?? null,
+    ...overrides,
+    listAssignments: async (sub) => {
+      const assignments = await overrides.listAssignments(sub);
+      for (const item of assignments) listed.set(item.id, item);
+      return assignments;
+    },
+  });
+}
+
 test("deletes expired jit assignments only, across subscriptions", async () => {
   const deleted = [];
-  const summary = await removeExpiredAssignments(context(), {
+  const summary = await run(context(), {
     now,
     listSubscriptions: async () => [{ id: "sub-a" }, { id: "sub-b" }],
     listAssignments: async (sub) =>
@@ -27,7 +40,7 @@ test("deletes expired jit assignments only, across subscriptions", async () => {
 test("continues after a failed deletion", async () => {
   const deleted = [];
   const ctx = context();
-  const summary = await removeExpiredAssignments(ctx, {
+  const summary = await run(ctx, {
     now,
     listSubscriptions: async () => [{ id: "sub-a" }],
     listAssignments: async () => [expired("a1"), expired("a2"), expired("a3")],
@@ -43,7 +56,7 @@ test("continues after a failed deletion", async () => {
 
 test("continues after a subscription that cannot be listed", async () => {
   const deleted = [];
-  const summary = await removeExpiredAssignments(context(), {
+  const summary = await run(context(), {
     now,
     listSubscriptions: async () => [{ id: "broken" }, { id: "ok" }],
     listAssignments: async (sub) => {
@@ -58,11 +71,24 @@ test("continues after a subscription that cannot be listed", async () => {
 
 test("warns when removing an assignment with an unreadable expiry", async () => {
   const ctx = context();
-  await removeExpiredAssignments(ctx, {
+  await run(ctx, {
     now,
     listSubscriptions: async () => [{ id: "sub-a" }],
     listAssignments: async () => [assignment("t1", "jit:v1;expiresAt=never")],
     deleteAssignment: async () => {},
   });
   assert.match(ctx.logs.warn[0], /tampering.*t1/);
+});
+
+test("re-reads each assignment before deleting and skips one extended or removed since the scan", async () => {
+  const deleted = [];
+  const summary = await removeExpiredAssignments(context(), {
+    now,
+    listSubscriptions: async () => [{ id: "sub-a" }],
+    listAssignments: async () => [expired("a1"), expired("a2"), expired("a3")],
+    findAssignment: async (id) => (id === "a1" ? future("a1") : id === "a2" ? null : expired("a3")),
+    deleteAssignment: async (id) => deleted.push(id),
+  });
+  assert.deepEqual(deleted, ["a3"]);
+  assert.equal(summary.removed, 1);
 });

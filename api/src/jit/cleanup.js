@@ -1,11 +1,12 @@
 import { listSubscriptions } from "../azure/arm.js";
-import { deleteRoleAssignment, listRoleAssignments } from "../azure/roleAssignments.js";
+import { deleteRoleAssignment, findRoleAssignment, listRoleAssignments } from "../azure/roleAssignments.js";
 import { selectAssignmentsToRemove } from "./expiry.js";
 
 const defaults = {
   listSubscriptions,
   listAssignments: listRoleAssignments,
   deleteAssignment: deleteRoleAssignment,
+  findAssignment: findRoleAssignment,
   now: () => new Date(),
 };
 
@@ -32,6 +33,11 @@ export async function removeExpiredAssignments(context, overrides = {}) {
         context.warn(`Removing jit assignment with unreadable expiry, possible tampering: ${details}`);
       }
       try {
+        const current = await deps.findAssignment(assignment.id);
+        if (!current || !selectAssignmentsToRemove([current], now).length) {
+          context.info(`Skipped jit assignment ${assignment.id}: ${current ? "extended" : "already removed"} since the scan`);
+          continue;
+        }
         await deps.deleteAssignment(assignment.id);
         summary.removed++;
         context.info(`Removed jit assignment ${details}, reason ${reason}${expiresAt ? `, expired ${expiresAt.toISOString()}` : ""}`);

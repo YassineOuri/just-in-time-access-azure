@@ -155,3 +155,46 @@ test("500 misconfigured when protected scopes are not configured", async () => {
   assert.equal(response.status, 500);
   assert.equal(h.calls.length, 0);
 });
+
+function extensionHarness(original) {
+  const extension = stored({ id: "dddddddd-0000-4000-8000-000000000004", kind: "extension", extendsRequestId: id, hours: 2 });
+  const writes = [];
+  const calls = [];
+  const deps = {
+    get: async (docId) => (docId === id ? original && { request: original, etag: "orig-1" } : { request: extension, etag: "ext-1" }),
+    replace: async (doc, etag) => {
+      writes.push(`${doc.id === id ? "original" : "extension"}:${doc.status}@${etag}`);
+      return { request: doc, etag: "ext-2" };
+    },
+    create: async (args) => {
+      calls.push(args);
+      return { id: "assignment" };
+    },
+  };
+  const run = () => approveRequest({ claims: reviewer, params: { requesterId, id: extension.id }, context, now, protectedScopes: [], ...deps });
+  return { writes, calls, run };
+}
+
+test("approving an extension moves the end of the same assignment, then of the original request", async () => {
+  const h = extensionHarness(stored({ status: "active", accessExpiresAt: "2026-12-31T11:00:00.000Z" }));
+  const response = await h.run();
+
+  assert.equal(response.jsonBody.outcome, "approved");
+  assert.equal(h.calls[0].name, id);
+  assert.equal(h.calls[0].expiresAt.toISOString(), "2026-12-31T13:00:00.000Z");
+  assert.deepEqual(h.writes, ["extension:approving@ext-1", "extension:active@ext-2", "original:active@orig-1"]);
+});
+
+test("an extension approved after the access ended grants again from now", async () => {
+  const h = extensionHarness(stored({ status: "expired", accessExpiresAt: "2026-12-31T09:30:00.000Z" }));
+  await h.run();
+  assert.equal(h.calls[0].expiresAt.toISOString(), "2026-12-31T12:00:00.000Z");
+  assert.equal(h.writes.at(-1), "original:active@orig-1");
+});
+
+test("an extension whose original request is gone is rejected without calling Azure", async () => {
+  const h = extensionHarness(null);
+  const response = await h.run();
+  assert.equal(response.jsonBody.outcome, "rejected");
+  assert.equal(h.calls.length, 0);
+});

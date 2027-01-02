@@ -70,3 +70,32 @@ test("502 when the request store fails", async () => {
   const response = await listMyRequests({ claims, context, now, list, continuationToken: null });
   assert.deepEqual(response, { status: 502, jsonBody: { error: "request_store_unavailable" } });
 });
+
+test("active grants carry what is left to extend them, other requests do not", async () => {
+  const active = stored({ id: "g1", status: "active", roleId: "acdd72a7-3385-48ef-bd42-f606fba81ae7", accessExpiresAt: "2026-12-31T11:00:00.000Z" });
+  const extension = stored({ id: "e1", kind: "extension", extendsRequestId: "g1", status: "active", extendedAt: "x", isAutomatic: true });
+  const asked = [];
+  const response = await listMyRequests({
+    claims,
+    context,
+    now,
+    continuationToken: null,
+    list: async () => ({ items: [active, extension, stored()], continuationToken: null }),
+    listExtensionsOf: async (requesterId, id) => {
+      asked.push(`${requesterId}/${id}`);
+      return [extension];
+    },
+  });
+
+  assert.deepEqual(asked, ["user-oid/g1"]);
+  assert.deepEqual(response.jsonBody.items[0].extension, {
+    left: 1,
+    open: false,
+    automaticAvailable: false,
+    automaticMaxHours: 1,
+    maxHours: 8,
+  });
+  assert.equal(response.jsonBody.items[1].extension, undefined);
+  assert.equal(response.jsonBody.items[1].kind, "extension");
+  assert.equal(response.jsonBody.items[2].extension, undefined);
+});

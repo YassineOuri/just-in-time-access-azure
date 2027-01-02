@@ -2,11 +2,11 @@ import { isResourceGroupName, isSubscriptionId } from "../http/validate.js";
 import { findAssignableRole } from "./assignableRoles.js";
 
 const ALLOWED_FIELDS = new Set(["subscriptionId", "resourceGroup", "resourceId", "roleId", "hours", "justification"]);
-const JUSTIFICATION_MIN = 10;
-const JUSTIFICATION_MAX = 500;
+export const JUSTIFICATION_MIN = 10;
+export const JUSTIFICATION_MAX = 500;
 const RESOURCE_PATH = /^[^/]+\/[^/]+\/[^/]+(\/[^/]+\/[^/]+)*$/;
 
-function parseHours(value) {
+export function parseHours(value) {
   if (typeof value === "number") return value;
   if (typeof value === "string" && /^\d+$/.test(value)) return Number(value);
   return NaN;

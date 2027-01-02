@@ -81,6 +81,7 @@ Thick arrows are calls made as the Function App's managed identity. A diagram wi
 | [2](docs/decisions/0002-store-requests-in-cosmos-db.md) | Cosmos DB for NoSQL, free tier, partition key `/requesterId`, keyless access |
 | [3](docs/decisions/0003-access-request-document.md) | Request document; requests are stored `pending`, 24 h lifetime, duplicates return the existing request |
 | [4](docs/decisions/0004-approver-role-and-separation-of-duties.md) | `JIT.approver` app role, no self-approval, approval recorded before acting, ETag concurrency |
+| [5](docs/decisions/0005-existing-access-and-extensions.md) | Refuse requests for a role already held (direct, inherited, group) by asking Azure; extend a grant on the same assignment (automatic when short, at most 2); deterministic extension IDs instead of a lock; cleanup re-reads before deleting |
 
 ## How it works
 
@@ -94,8 +95,11 @@ stateDiagram-v2
   approving --> pending: Azure fails
   pending --> rejected: reject, or auto-rejected on approval
   pending --> expired: 24 h without review
+  active --> active: extension (same assignment, later end)
   active --> expired: cleanup removes the role
 ```
+
+An extension is its own document (`kind: "extension"`) that follows the same `pending → approving → active` path, or goes straight to `approving` when it is at most 1 h, the grant's first automatic extension and the access is still running. Once applied, it moves the end date of the grant's existing role assignment.
 
 ### Authentication and authorisation
 
@@ -122,7 +126,8 @@ Every write is conditional on the document's ETag, so a request changed meanwhil
 | `GET /api/me` | any signed-in user | The validated user's `oid`, `tid`, roles and scopes |
 | `GET /api/subscriptions`, `…/{id}/resource-groups`, `…/resource-groups/{name}/resources` | `JIT.requester` | Picker listings; protected resource groups are hidden and their resources return 403 |
 | `GET /api/assignable-roles` | `JIT.requester` | The role allow-list with maximum durations |
-| `POST /api/requests` | `JIT.requester` | Stores a `pending` request; returns the existing one (200, `existing: true`) instead of a duplicate |
+| `POST /api/requests` | `JIT.requester` | Stores a `pending` request; returns the existing one (200, `existing: true`) instead of a duplicate; 409 `already_assigned` with its `source` (`jit`, `direct`, `inherited`, `group`) when Azure shows the requester already holds the exact role on that scope or a parent, directly or through a group; 502 if that check cannot run |
+| `POST /api/requests/{id}/extend` | `JIT.requester` | Extends one of your `active` grants by `{ hours, justification }`, counted from its current end. Applied at once when it is at most 1 h, the grant's first automatic extension and the access has not ended; otherwise stored `pending` for an approver. At most 2 applied extensions per grant (409 `extension_limit_reached`); the same role assignment is updated, so access never drops |
 | `GET /api/me/requests?continuationToken=…` | `JIT.requester` | The caller's requests, newest first, 20 per page |
 | `GET /api/approvals?continuationToken=…` | `JIT.approver` | Other users' pending requests, oldest first, with requester and justification |
 | `POST /api/approvals/{requesterId}/{id}/reject` | `JIT.approver` | Rejects with an optional `{ reason }`; own requests 403, already reviewed 409 |
@@ -157,6 +162,8 @@ Every write is conditional on the document's ETag, so a request changed meanwhil
 | `jit/assignableRoles.js` | Role allow-list with maximum durations (must match the Terraform locals) |
 | `jit/protectedScopes.js` | `PROTECTED_RESOURCE_GROUP_IDS` parsing and matching; fail closed when misconfigured |
 | `jit/validateRequest.js`, `jit/accessRequest.js`, `jit/handleAccessRequest.js` | Request validation, request document and statuses, `POST /api/requests` |
+| `jit/extensions.js`, `jit/extendAccess.js`, `jit/handleExtensionRequest.js` | Extension rules (limits, automatic path, new end), applying an extension to the existing assignment, `POST /api/requests/{id}/extend` |
+| `jit/existingAccess.js` | Decides whether an existing role assignment (direct, inherited from a parent scope or a management group, or through a group) already covers a request |
 | `jit/listMyRequests.js`, `jit/review.js`, `jit/reviewRequests.js` | "My requests"; review rules (self-review, status, expiry, grant re-check) and transitions; review list and rejection |
 | `jit/expiry.js`, `jit/cleanup.js` | Expiry parsing and the cleanup routine |
 | `jit/sweep.js` | Status sweep: stuck approvals, expired access, unreviewed requests |
@@ -166,8 +173,8 @@ Every write is conditional on the document's ETag, so a request changed meanwhil
 
 ## What you get
 
-- **Requesters**: pick a subscription, resource group or service from what the app can see, choose a role and a duration within its limit, explain why; follow the request in "My requests" (pending, approved, rejected with the reviewer's reason, expired).
-- **Approvers**: an "Approvals" view, shown only to `JIT.approver` and with a pending count in the sidebar, lists other people's pending requests oldest first with who asked, what, for how long and why. Approving takes a second confirmation click ("Grant Reader on rg-dev for 2 h to Alex?") because it creates real access; rejecting opens an inline reason field shown to the requester. The card leaves the queue after the action and a toast gives the outcome, including automatic rejections and requests another approver handled first.
+- **Requesters**: pick a subscription, resource group or service from what the app can see, choose a role and a duration within its limit, explain why; follow the request in "My requests" (pending, approved, rejected with the reviewer's reason, expired). An active grant shows how many extensions are left and whether one would apply instantly; "Extend" opens an inline form (extra hours and a reason), and asking again for a role already held through the app offers "Extend" from the notification instead.
+- **Approvers**: an "Approvals" view, shown only to `JIT.approver` and with a pending count in the sidebar, lists other people's pending requests oldest first with who asked, what, for how long and why. Approving takes a second confirmation click ("Grant Reader on rg-dev for 2 h to Alex?") because it creates real access; rejecting opens an inline reason field shown to the requester. The card leaves the queue after the action and a toast gives the outcome, including automatic rejections and requests another approver handled first. Extensions carry an "Extension +2 h" label with the current end and the expected new one.
 - **Operators**: structured logs in Application Insights, for example every removal by the cleanup job:
 
   ```kusto
@@ -321,4 +328,7 @@ When the subscription that hosts the app is requestable, Contributor on the app'
 - **Cosmos DB**: partition key design from access patterns, point reads vs cross-partition queries, RUs, free tier vs serverless, continuation tokens, optimistic concurrency with ETags, data-plane RBAC with keys disabled, the emulator's gaps.
 - **Observability**: Application Insights and Log Analytics, KQL (`parse`, `extract`), daily caps, and the Activity Log as an independent audit trail.
 - **Terraform**: providers, variables vs locals, data sources, `for_each`, drift and refresh, import, and resources Azure creates on its own.
+- **Azure role assignments in depth**: the `assignedTo()` filter (inherited and group roles in one call), why "Owner includes Reader" is a permissions comparison and not an ID comparison, and updating an assignment in place by reusing its name.
+- **Concurrency without locks**: naming things deterministically (role assignment = request ID, extension = UUID v5 of grant + sequence) so the platform refuses duplicates; a name must be unique per intention, so its counter only ever goes up, separate from the counter that enforces a limit.
+- **Recovery needs evidence**: when a crash can leave "did it happen?" unanswered, write what you expect to see (the planned end) before acting, so a background job can compare and decide.
 - **Design habits**: fail closed, record intent before acting, re-validate at the moment of acting, idempotent operations, and writing decisions down as ADRs.

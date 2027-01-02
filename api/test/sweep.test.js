@@ -140,3 +140,40 @@ test("a failing listing does not stop the other phases", async () => {
   assert.equal(summary.failed, 1);
   assert.equal(summary.expired, 1);
 });
+
+const extension = (overrides) =>
+  doc({ id: "ext-1", kind: "extension", extendsRequestId: "orig-1", status: "approving", accessExpiresAt: "2027-01-01T14:00:00.000Z", ...overrides });
+const jitEnd = (end) => `jit:v1;expiresAt=${end};requestedBy=${requesterId}`;
+
+test("a stuck extension is activated only when the assignment carries its new end, and the original follows", async () => {
+  const request = extension();
+  const id = assignmentIdFor(request);
+  assert.ok(id.endsWith("/roleAssignments/orig-1"));
+  const h = harness({ due: { approving: [request] }, assignments: { [id]: { id, principalId: requesterId, description: jitEnd("2027-01-01T14:00:00.000Z") } } });
+  h.deps.get = async (docId) => ({ request: doc({ id: docId, status: "active", accessExpiresAt: "2027-01-01T12:30:00.000Z" }), etag: "orig-etag" });
+  await sweepRequests(context, h.deps);
+
+  assert.deepEqual(h.writes.map((w) => `${w.next.id}:${w.next.status}@${w.etag}`), ["ext-1:active@etag-1", "orig-1:active@orig-etag"]);
+  assert.equal(h.writes[1].next.accessExpiresAt, "2027-01-01T14:00:00.000Z");
+});
+
+test("a stuck extension is reopened when the assignment still has the old end", async () => {
+  const request = extension();
+  const id = assignmentIdFor(request);
+  const h = harness({ due: { approving: [request] }, assignments: { [id]: { id, principalId: requesterId, description: jitEnd("2027-01-01T12:30:00.000Z") } } });
+  const summary = await sweepRequests(context, h.deps);
+
+  assert.equal(summary.reopened, 1);
+  assert.equal(h.writes[0].next.status, "pending");
+  assert.equal(h.writes[0].next.accessExpiresAt, null);
+});
+
+test("an active request whose assignment was extended beyond it is expired", async () => {
+  const superseded = doc({ id: "ext-0", status: "active", accessExpiresAt: "2027-01-01T11:00:00.000Z", assignmentId: `${scope}/x/orig-1` });
+  const h = harness({
+    due: { active: [superseded] },
+    assignments: { [superseded.assignmentId]: { id: superseded.assignmentId, description: jitEnd("2027-01-01T14:00:00.000Z") } },
+  });
+  await sweepRequests(context, h.deps);
+  assert.deepEqual(h.writes.map((w) => `${w.next.id}:${w.next.status}`), ["ext-0:expired"]);
+});

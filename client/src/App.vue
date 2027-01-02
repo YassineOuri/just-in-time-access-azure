@@ -23,6 +23,7 @@ const apiRoles = ref([]);
 const rolesLoaded = ref(false);
 
 const approvalCount = ref(null);
+const extendTarget = ref(null);
 
 const VIEWS = [
   { id: "request", role: ROLES.REQUESTER, label: "Request access", icon: "M7 14a2 2 0 1 1 0-4 2 2 0 0 1 0 4Zm5.6-4A6 6 0 1 0 12.6 14H16v3h3v-3h2v-4h-8.4Z" },
@@ -47,6 +48,11 @@ function loadApprovalCount(account) {
 
 function navigate(id) {
   currentView.value = id;
+}
+
+function openExtend(requestId) {
+  extendTarget.value = requestId;
+  navigate("my-requests");
 }
 
 watch(
@@ -190,8 +196,14 @@ onMounted(async () => {
         Your account has no role in this app. Ask an administrator to assign <strong>JIT.requester</strong> or <strong>JIT.approver</strong> in Entra ID (Enterprise applications → just-in-time-api).
       </p>
       <div v-else class="view">
-        <AccessPicker v-if="activeView.id === 'request'" :account="result.account" />
-        <MyRequests v-else-if="activeView.id === 'my-requests'" :account="result.account" @navigate="navigate" />
+        <AccessPicker v-if="activeView.id === 'request'" :account="result.account" @extend="openExtend" />
+        <MyRequests
+          v-else-if="activeView.id === 'my-requests'"
+          :account="result.account"
+          :extend-id="extendTarget"
+          @navigate="navigate"
+          @extend-opened="extendTarget = null"
+        />
         <Approvals v-else :account="result.account" @count="approvalCount = $event" />
       </div>
     </main>

@@ -1,10 +1,20 @@
-import { listRequestsByRequester } from "../azure/requestStore.js";
+import { listExtensions, listRequestsByRequester } from "../azure/requestStore.js";
 import { isContinuationToken } from "../http/validate.js";
-import { publicRequest } from "./accessRequest.js";
+import { STATUS, isExtension, publicRequest } from "./accessRequest.js";
+import { extensionAllowance } from "./extensions.js";
 
 export const PAGE_SIZE = 20;
 
-export async function listMyRequests({ claims, continuationToken, context, list = listRequestsByRequester, now = () => new Date() }) {
+const isExtendable = (request) => request.status === STATUS.ACTIVE && !isExtension(request);
+
+export async function listMyRequests({
+  claims,
+  continuationToken,
+  context,
+  list = listRequestsByRequester,
+  listExtensionsOf = listExtensions,
+  now = () => new Date(),
+}) {
   if (!isContinuationToken(continuationToken)) {
     return { status: 400, jsonBody: { error: "invalid_continuation_token" } };
   }
@@ -12,9 +22,17 @@ export async function listMyRequests({ claims, continuationToken, context, list 
   try {
     const page = await list(claims.oid, { pageSize: PAGE_SIZE, continuationToken: continuationToken ?? undefined });
     const at = now();
+    const items = await Promise.all(
+      page.items.map(async (request) => {
+        const item = publicRequest(request, at);
+        if (!isExtendable(request)) return item;
+        const extensions = await listExtensionsOf(claims.oid, request.id);
+        return { ...item, extension: extensionAllowance({ original: request, extensions, now: at }) };
+      })
+    );
     return {
       jsonBody: {
-        items: page.items.map((request) => publicRequest(request, at)),
+        items,
         continuationToken: page.continuationToken,
       },
     };

@@ -1,6 +1,7 @@
-import { listRequestsDue, replaceRequest } from "../azure/requestStore.js";
+import { getRequest, listRequestsDue, replaceRequest } from "../azure/requestStore.js";
 import { findRoleAssignment } from "../azure/roleAssignments.js";
-import { STATUS } from "./accessRequest.js";
+import { STATUS, isExtension } from "./accessRequest.js";
+import { parseJitDescription } from "./expiry.js";
 import { completeApproval, expire, rollbackApproval } from "./review.js";
 
 export const STUCK_APPROVAL_MINUTES = 5;
@@ -10,11 +11,14 @@ const defaults = {
   listDue: listRequestsDue,
   replace: replaceRequest,
   findAssignment: findRoleAssignment,
+  get: getRequest,
   now: () => new Date(),
 };
 
 export const assignmentIdFor = (request) =>
-  `${request.resource}/providers/Microsoft.Authorization/roleAssignments/${request.id}`;
+  `${request.resource}/providers/Microsoft.Authorization/roleAssignments/${isExtension(request) ? request.extendsRequestId : request.id}`;
+
+const assignmentEnd = (assignment) => parseJitDescription(assignment?.description)?.expiresAt?.toISOString() ?? null;
 
 export async function sweepRequests(context, overrides = {}) {
   const deps = { ...defaults, ...overrides };
@@ -57,13 +61,24 @@ export async function sweepRequests(context, overrides = {}) {
 
   await phase(STATUS.APPROVING, "reviewedAt", new Date(now.getTime() - STUCK_APPROVAL_MINUTES * MINUTE_MS), async (request) => {
     const assignment = await deps.findAssignment(assignmentIdFor(request));
-    if (!assignment) {
-      await save(request, rollbackApproval(request), "reopened", `Sweep reopened request ${request.id}: no role assignment found`);
+    const applied = isExtension(request) ? assignmentEnd(assignment) === request.accessExpiresAt : Boolean(assignment);
+    if (!applied) {
+      await save(request, rollbackApproval(request), "reopened", `Sweep reopened request ${request.id}: no matching role assignment found`);
       return;
     }
     if (assignment.principalId !== request.requesterId) {
       summary.failed++;
       context.error(`Sweep found assignment ${assignment.id} for request ${request.id} with unexpected principal ${assignment.principalId}`);
+      return;
+    }
+    if (isExtension(request)) {
+      const extension = { ...request, status: STATUS.ACTIVE, extendedAt: request.reviewedAt, assignmentId: assignment.id };
+      await save(request, extension, "activated", `Sweep activated extension ${request.id} until ${request.accessExpiresAt}`);
+      const original = await deps.get(request.extendsRequestId, request.requesterId);
+      if (original) {
+        const extended = { ...original.request, status: STATUS.ACTIVE, accessExpiresAt: request.accessExpiresAt, assignmentId: assignment.id };
+        await save({ ...original.request, _etag: original.etag }, extended, "activated", `Sweep moved the end of request ${original.request.id} to ${request.accessExpiresAt}`);
+      }
       return;
     }
     const active = completeApproval(request, assignment.id, new Date(request.reviewedAt));
@@ -72,7 +87,8 @@ export async function sweepRequests(context, overrides = {}) {
 
   await phase(STATUS.ACTIVE, "accessExpiresAt", now, async (request) => {
     const assignment = await deps.findAssignment(request.assignmentId ?? assignmentIdFor(request));
-    if (assignment) {
+    const extendedBeyond = assignment && assignmentEnd(assignment) > request.accessExpiresAt;
+    if (assignment && !extendedBeyond) {
       summary.skipped++;
       context.warn(`Request ${request.id} is past its expiry but its role assignment still exists`);
       return;

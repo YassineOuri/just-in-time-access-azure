@@ -58,7 +58,14 @@ export function completeApproval(request, assignmentId, now) {
 }
 
 export function rollbackApproval(request) {
-  return { ...request, status: STATUS.PENDING, reviewerId: null, reviewerName: null, reviewedAt: null };
+  return {
+    ...request,
+    status: STATUS.PENDING,
+    reviewerId: null,
+    reviewerName: null,
+    reviewedAt: null,
+    ...(request.kind && { accessExpiresAt: null, isAutomatic: false }),
+  };
 }
 
 export function reject(request, reviewer, reason, now) {

@@ -1,5 +1,7 @@
 import { findPendingRequests, saveRequest } from "../azure/requestStore.js";
+import { listAssignmentsCovering } from "../azure/roleAssignments.js";
 import { isSameRequest, newAccessRequest, publicRequest } from "./accessRequest.js";
+import { findExistingAccess } from "./existingAccess.js";
 import { isProtectedScope, loadProtectedScopes, misconfigured, scopeNotRequestable } from "./protectedScopes.js";
 import { validateRequest } from "./validateRequest.js";
 
@@ -10,6 +12,7 @@ export async function handleAccessRequest({
   context,
   findPending = findPendingRequests,
   save = saveRequest,
+  listCovering = listAssignmentsCovering,
   now = () => new Date(),
   protectedScopes = loadProtectedScopes(),
 }) {
@@ -37,7 +40,25 @@ export async function handleAccessRequest({
       (pending) => isSameRequest(pending, request) && new Date(pending.requestExpiresAt) > requestedAt
     );
     if (existing) return { status: 200, jsonBody: { ...publicRequest(existing, requestedAt), existing: true } };
+  } catch (e) {
+    context.error(`Request store failed (${e.code ?? "no status"}): ${e.message}`);
+    return { status: 502, jsonBody: { error: "request_store_unavailable" } };
+  }
 
+  let access;
+  try {
+    const assignments = await listCovering({ subscriptionId: request.subscriptionId, scope: request.resource, principalId: claims.oid });
+    access = findExistingAccess(assignments, { scope: request.resource, roleId: request.roleId, principalId: claims.oid });
+  } catch (e) {
+    context.error(`Existing access check failed for ${claims.oid} on ${request.resource} (${e.statusCode ?? "no status"}): ${e.message}`);
+    return { status: 502, jsonBody: { error: "assignment_check_failed" } };
+  }
+  if (access) {
+    context.info(`JIT request refused, ${claims.oid} already holds ${request.roleName} on ${request.resource} (${access.source} at ${access.scope})`);
+    return { status: 409, jsonBody: { error: "already_assigned", ...access } };
+  }
+
+  try {
     await save(request);
   } catch (e) {
     context.error(`Request store failed (${e.code ?? "no status"}): ${e.message}`);

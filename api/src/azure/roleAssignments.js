@@ -52,3 +52,19 @@ export async function findRoleAssignment(assignmentId) {
     throw e;
   }
 }
+
+export async function listAssignmentsCovering({ subscriptionId, scope, principalId }) {
+  const client = new AuthorizationManagementClient(getCredential(), subscriptionId);
+  const assignments = [];
+  for await (const assignment of client.roleAssignments.listForScope(scope, { filter: `assignedTo('${principalId}')` })) {
+    assignments.push({
+      id: assignment.id,
+      name: assignment.name,
+      scope: assignment.scope,
+      principalId: assignment.principalId,
+      roleDefinitionId: assignment.roleDefinitionId,
+      description: assignment.description,
+    });
+  }
+  return assignments;
+}

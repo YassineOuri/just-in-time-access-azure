@@ -34,6 +34,7 @@ const handle = (overrides = {}) => {
     protectedScopes: [],
     findPending: s.findPending,
     save: s.save,
+    listCovering: async () => [],
     ...overrides,
   });
 };
@@ -121,4 +122,46 @@ test("500 misconfigured without storing when protected scopes are not configured
   assert.equal(response.status, 500);
   assert.equal(response.jsonBody.error, "misconfigured");
   assert.equal(s.saved.length, 0);
+});
+
+test("409 already_assigned without storing when Azure shows the role is already held", async () => {
+  const s = store();
+  const listCovering = async (args) => {
+    assert.deepEqual(args, { subscriptionId: body.subscriptionId, scope, principalId: "user-oid" });
+    return [
+      {
+        name: "req-1",
+        scope,
+        principalId: "user-oid",
+        roleDefinitionId: `/subscriptions/x/providers/Microsoft.Authorization/roleDefinitions/${reader}`,
+        description: "jit:v1;expiresAt=2026-12-31T12:00:00.000Z;requestedBy=user-oid",
+      },
+    ];
+  };
+  const response = await handle({ store: s, listCovering });
+
+  assert.equal(response.status, 409);
+  assert.deepEqual(response.jsonBody, {
+    error: "already_assigned",
+    source: "jit",
+    scope,
+    expiresAt: "2026-12-31T12:00:00.000Z",
+    requestId: "req-1",
+  });
+  assert.equal(s.saved.length, 0);
+});
+
+test("502 assignment_check_failed without storing when Azure cannot be read", async () => {
+  const s = store();
+  const listCovering = async () => {
+    throw Object.assign(new Error("throttled"), { statusCode: 429 });
+  };
+  assert.deepEqual(await handle({ store: s, listCovering }), { status: 502, jsonBody: { error: "assignment_check_failed" } });
+  assert.equal(s.saved.length, 0);
+});
+
+test("an identical pending request is returned before Azure is asked", async () => {
+  const s = store([pending()]);
+  const listCovering = async () => assert.fail("Azure must not be called");
+  assert.equal((await handle({ store: s, listCovering })).status, 200);
 });

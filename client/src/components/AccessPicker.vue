@@ -6,6 +6,7 @@ import { formatDate, scopeName } from "../ui/format";
 import { showToast } from "../ui/toasts";
 
 const props = defineProps({ account: { type: Object, required: true } });
+const emit = defineEmits(["extend"]);
 
 const subscriptions = ref([]);
 const resourceGroups = ref([]);
@@ -27,7 +28,15 @@ const SUBMIT_ERRORS = {
 const ERROR_CODES = {
   misconfigured: "Access requests are unavailable: the app is misconfigured. Contact an administrator.",
   scope_not_requestable: "Access to this resource group cannot be requested.",
+  assignment_check_failed: "Your current access could not be checked in Azure, try again later.",
 };
+
+function alreadyAssignedMessage({ source, scope, expiresAt }) {
+  if (source === "jit") return `You already have this role through an approved request, until ${formatDate(expiresAt)}.`;
+  if (source === "group") return "You already have this role through one of your groups.";
+  if (source === "inherited") return `You already have this role on a parent scope (${scope === "/" ? "root" : scopeName(scope)}), which includes this one.`;
+  return "You already have this role on this scope permanently.";
+}
 const messageFor = (e) => ERROR_CODES[e.body?.error];
 
 const assignableRoles = ref([]);
@@ -139,6 +148,15 @@ async function submit() {
     showErrors.value = false;
     showRequestToast(request);
   } catch (e) {
+    if (e.body?.error === "already_assigned") {
+      showToast({
+        type: "info",
+        title: "Already granted",
+        message: alreadyAssignedMessage(e.body),
+        ...(e.body.requestId && { action: { label: "Extend", run: () => emit("extend", e.body.requestId) } }),
+      });
+      return;
+    }
     if (e.status === 400) serverFieldErrors.value = e.body?.fields ?? [];
     showToast({
       type: "error",

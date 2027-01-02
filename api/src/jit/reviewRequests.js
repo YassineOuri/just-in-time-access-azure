@@ -1,7 +1,9 @@
 import { getRequest, listPendingForReviewer, replaceRequest } from "../azure/requestStore.js";
 import { createJitAssignment } from "../azure/roleAssignments.js";
 import { isContinuationToken, isGuid } from "../http/validate.js";
-import { publicRequest, reviewerView } from "./accessRequest.js";
+import { isExtension, publicRequest, reviewerView } from "./accessRequest.js";
+import { applyExtension } from "./extendAccess.js";
+import { extensionEnd } from "./extensions.js";
 import { loadProtectedScopes, misconfigured } from "./protectedScopes.js";
 import {
   ALREADY_ASSIGNED_REASON,
@@ -16,6 +18,7 @@ import {
 } from "./review.js";
 
 export const REVIEW_PAGE_SIZE = 20;
+const ORIGINAL_MISSING_REASON = "The access to extend no longer exists.";
 
 const storeUnavailable = (context, e) => {
   context.error(`Request store failed (${e.code ?? "no status"}): ${e.message}`);
@@ -77,6 +80,7 @@ export async function approveRequest({
   const at = now();
   const reviewer = { id: claims.oid, name: claims.name };
   let found;
+  let original;
   let approving;
   let etag;
 
@@ -94,10 +98,25 @@ export async function approveRequest({
     }
 
     approving = startApproval(found.request, reviewer, at);
+    if (isExtension(found.request)) {
+      original = await get(found.request.extendsRequestId, requesterId);
+      if (!original) {
+        const rejected = reject(found.request, reviewer, ORIGINAL_MISSING_REASON, at);
+        await replace(rejected, found.etag);
+        return { jsonBody: { ...publicRequest(rejected, at), outcome: "rejected" } };
+      }
+      approving.accessExpiresAt = extensionEnd(original.request.accessExpiresAt, approving.hours, at);
+    }
     ({ etag } = await replace(approving, found.etag));
   } catch (e) {
     if (e.code === 412) return { status: 409, jsonBody: { error: "already_reviewed" } };
     return storeUnavailable(context, e);
+  }
+
+  if (original) {
+    const result = await applyExtension({ extension: approving, etag, original, create, replace, context, at });
+    if (result.failed) return { status: 502, jsonBody: { error: "assignment_failed" } };
+    return { jsonBody: { ...publicRequest(result.request, at), outcome: result.outcome === "extended" ? "approved" : result.outcome } };
   }
 
   const active = completeApproval(approving, null, at);

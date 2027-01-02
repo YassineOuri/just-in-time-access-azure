@@ -1,6 +1,10 @@
 import { randomUUID } from "node:crypto";
 
 export const REQUEST_TTL_HOURS = 24;
+export const KIND = {
+  REQUEST: "request",
+  EXTENSION: "extension",
+};
 export const STATUS = {
   PENDING: "pending",
   APPROVING: "approving",
@@ -35,6 +39,37 @@ export function newAccessRequest({ subscriptionId, value, requesterId, requester
   };
 }
 
+export function newExtensionRequest({ original, hours, justification, requesterName, now, id = randomUUID() }) {
+  return {
+    id,
+    kind: KIND.EXTENSION,
+    extendsRequestId: original.id,
+    requesterId: original.requesterId,
+    requesterName: requesterName ?? original.requesterName ?? null,
+    subscriptionId: original.subscriptionId,
+    resource: original.resource,
+    roleId: original.roleId,
+    roleName: original.roleName,
+    hours,
+    justification,
+    status: STATUS.PENDING,
+    reviewerId: null,
+    reviewerName: null,
+    reviewedAt: null,
+    rejectionReason: null,
+    isNotificationSent: false,
+    isAutomatic: false,
+    createdAt: now.toISOString(),
+    requestExpiresAt: new Date(now.getTime() + REQUEST_TTL_HOURS * HOUR_MS).toISOString(),
+    previousAccessExpiresAt: original.accessExpiresAt ?? null,
+    accessExpiresAt: null,
+    extendedAt: null,
+    assignmentId: original.assignmentId ?? null,
+  };
+}
+
+export const isExtension = (request) => request.kind === KIND.EXTENSION;
+
 export function isSameRequest(a, b) {
   return a.resource.toLowerCase() === b.resource.toLowerCase() && a.roleId.toLowerCase() === b.roleId.toLowerCase();
 }
@@ -47,6 +82,9 @@ export function effectiveStatus(request, now) {
 export function publicRequest(request, now) {
   return {
     id: request.id,
+    kind: request.kind ?? KIND.REQUEST,
+    extendsRequestId: request.extendsRequestId ?? null,
+    isAutomatic: request.isAutomatic ?? false,
     resource: request.resource,
     roleName: request.roleName,
     hours: request.hours,
@@ -67,5 +105,6 @@ export function reviewerView(request, now) {
     requesterName: request.requesterName ?? null,
     subscriptionId: request.subscriptionId,
     justification: request.justification,
+    previousAccessExpiresAt: request.previousAccessExpiresAt ?? null,
   };
 }

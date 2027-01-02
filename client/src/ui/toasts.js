@@ -10,9 +10,9 @@ export function dismissToast(id) {
   if (index !== -1) toasts.splice(index, 1);
 }
 
-export function showToast({ type = "info", title, message }) {
+export function showToast({ type = "info", title, message, action }) {
   const id = nextId++;
-  toasts.push({ id, type, title, message });
-  if (type !== "error") setTimeout(() => dismissToast(id), SUCCESS_TIMEOUT_MS);
+  toasts.push({ id, type, title, message, action });
+  if (type !== "error" && !action) setTimeout(() => dismissToast(id), SUCCESS_TIMEOUT_MS);
   return id;
 }

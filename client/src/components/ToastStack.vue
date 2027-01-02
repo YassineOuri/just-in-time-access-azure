@@ -22,6 +22,16 @@ const ICONS = {
         <div class="toast-body">
           <p class="toast-title">{{ toast.title }}</p>
           <p v-if="toast.message" class="toast-message">{{ toast.message }}</p>
+          <button
+            v-if="toast.action"
+            class="btn btn-secondary btn-small toast-action"
+            @click="
+              toast.action.run();
+              dismissToast(toast.id);
+            "
+          >
+            {{ toast.action.label }}
+          </button>
         </div>
         <button class="toast-close" aria-label="Dismiss" @click="dismissToast(toast.id)">×</button>
       </div>

@@ -37,7 +37,15 @@ watch([items, continuationToken], () => emit("count", { count: items.value.lengt
   deep: true,
 });
 
-const what = (request) => `${request.roleName} on ${scopeName(request.resource)} for ${request.hours} h`;
+const isExtension = (request) => request.kind === "extension";
+const what = (request) =>
+  isExtension(request)
+    ? `${request.roleName} on ${scopeName(request.resource)} extended by ${request.hours} h`
+    : `${request.roleName} on ${scopeName(request.resource)} for ${request.hours} h`;
+
+const HOUR_MS = 60 * 60 * 1000;
+const estimatedEnd = (request) =>
+  new Date(Math.max(Date.now(), new Date(request.previousAccessExpiresAt).getTime()) + request.hours * HOUR_MS).toISOString();
 
 async function fetchPage(token) {
   const query = token ? `?continuationToken=${encodeURIComponent(token)}` : "";
@@ -131,7 +139,7 @@ async function approve(request) {
     result.outcome === "approved"
       ? {
           type: "success",
-          title: "Access granted",
+          title: isExtension(request) ? "Access extended" : "Access granted",
           message: `${request.requesterName ?? "The requester"} has ${what(request)}, until ${formatDate(result.accessExpiresAt)}.`,
         }
       : { type: "info", title: "Rejected automatically", message: result.rejectionReason }
@@ -167,11 +175,16 @@ onMounted(load);
       <li v-for="request in items" :key="request.id" class="request-row review-row">
         <div class="request-main">
           <p class="request-title" :title="request.resource">
+            <span v-if="isExtension(request)" class="kind-chip">Extension +{{ request.hours }} h</span>
             {{ request.roleName }} <span class="muted-inline">on</span> {{ scopeName(request.resource) }}
           </p>
           <p class="request-meta">
-            {{ request.requesterName ?? request.requesterId }} · {{ request.hours }} h · requested {{ formatDate(request.createdAt) }}
-            · awaits approval until {{ formatDate(request.requestExpiresAt) }}
+            {{ request.requesterName ?? request.requesterId }}<template v-if="!isExtension(request)"> · {{ request.hours }} h</template> · requested
+            {{ formatDate(request.createdAt) }} · awaits approval until {{ formatDate(request.requestExpiresAt) }}
+          </p>
+          <p v-if="isExtension(request) && request.previousAccessExpiresAt" class="request-meta">
+            Current end {{ formatDate(request.previousAccessExpiresAt) }} → about
+            {{ formatDate(estimatedEnd(request)) }}
           </p>
           <blockquote class="request-justification">{{ request.justification }}</blockquote>
         </div>
