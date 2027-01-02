@@ -10,6 +10,7 @@ import { callApi } from "./auth/api";
 import { ROLES } from "./auth/roles";
 import AccessPicker from "./components/AccessPicker.vue";
 import Approvals from "./components/Approvals.vue";
+import ReviewHistory from "./components/ReviewHistory.vue";
 import MyRequests from "./components/MyRequests.vue";
 import ToastStack from "./components/ToastStack.vue";
 
@@ -29,6 +30,7 @@ const VIEWS = [
   { id: "request", role: ROLES.REQUESTER, label: "Request access", icon: "M7 14a2 2 0 1 1 0-4 2 2 0 0 1 0 4Zm5.6-4A6 6 0 1 0 12.6 14H16v3h3v-3h2v-4h-8.4Z" },
   { id: "my-requests", role: ROLES.REQUESTER, label: "My requests", icon: "M4 6h2v2H4V6Zm4 0h12v2H8V6Zm-4 5h2v2H4v-2Zm4 0h12v2H8v-2Zm-4 5h2v2H4v-2Zm4 0h12v2H8v-2Z" },
   { id: "approvals", role: ROLES.APPROVER, label: "Approvals", icon: "M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4L9 16.2Z" },
+  { id: "history", role: ROLES.APPROVER, label: "Review history", icon: "M13 3a9 9 0 0 0-9 9H1l4 4 4-4H6a7 7 0 1 1 2.05 4.95l-1.42 1.42A9 9 0 1 0 13 3Zm-1 5v5l4.25 2.52.77-1.28-3.52-2.09V8H12Z" },
 ];
 const visibleViews = computed(() => VIEWS.filter((view) => apiRoles.value.includes(view.role)));
 const viewFromHash = () => window.location.hash.slice(1);
@@ -204,7 +206,8 @@ onMounted(async () => {
           @navigate="navigate"
           @extend-opened="extendTarget = null"
         />
-        <Approvals v-else :account="result.account" @count="approvalCount = $event" />
+        <Approvals v-else-if="activeView.id === 'approvals'" :account="result.account" @count="approvalCount = $event" />
+        <ReviewHistory v-else :account="result.account" />
       </div>
     </main>
     <ToastStack />

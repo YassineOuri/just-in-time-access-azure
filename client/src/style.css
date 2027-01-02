@@ -353,6 +353,21 @@ body { margin: 0; background: var(--bg); }
   vertical-align: 1px;
 }
 .toast-action { width: auto; margin-top: 8px; }
+.view-actions-split { justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+.filter-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.filter-chip {
+  padding: 5px 12px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--card);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+.filter-chip:hover:not(:disabled) { background: var(--bg); }
+.filter-chip[aria-pressed="true"] { background: var(--nav-active); border-color: var(--accent); color: var(--accent); font-weight: 600; }
+.filter-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 .btn-danger { background: var(--danger); color: #fff; }
 .btn-danger:hover:not(:disabled) { filter: brightness(0.9); }

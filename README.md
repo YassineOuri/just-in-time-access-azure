@@ -15,12 +15,13 @@ A small web app that brings the core of PIM to the Entra ID free tier:
 1. A user signs in with their organisation account and **requests** a role (Reader, Website Contributor or Contributor) on a subscription, resource group or single resource, for a limited number of hours, with a justification.
 2. Another person holding the **approver** role reviews it and approves or rejects it. Nobody can approve their own request.
 3. On approval, the app creates a normal Azure role assignment that carries its expiry.
-4. A scheduled job **removes expired assignments** automatically, every 5 minutes.
-5. Every request, review and removal is **recorded**: request documents in Cosmos DB, application logs in Application Insights, every role change in the Azure Activity Log.
+4. Need more time? The user **extends** the grant: up to 1 h is applied at once (once per grant), longer goes to an approver, at most twice. The same role assignment gets a later end, so access never drops.
+5. A scheduled job **removes expired assignments** automatically, every 5 minutes.
+6. Every request, review, extension and removal is **recorded**: request documents in Cosmos DB, application logs in Application Insights, every role change in the Azure Activity Log.
 
-Guard rails: only an allow-list of roles can be requested (never Owner or User Access Administrator), each with a maximum duration; the app's own resource group can never be requested; the app's identity is limited by an ABAC condition to creating and deleting exactly those roles for users.
+Guard rails: only an allow-list of roles can be requested (never Owner or User Access Administrator), each with a maximum duration; a role the user already holds (directly, inherited from a parent scope or through a group) cannot be requested again; the app's own resource group can never be requested; the app's identity is limited by an ABAC condition to creating and deleting exactly those roles for users.
 
-**Status:** the full request lifecycle works end to end: sign-in, resource picker, request submission, "My requests", the approver queue with approve and reject, the role grant, expiry cleanup and the request sweep. Reviewer notifications, an audit view and a monitoring dashboard are next.
+**Status:** deployed; the full lifecycle works end to end: sign-in, resource picker, request submission with the existing-access check, "My requests", extensions, the approver queue with approve and reject, the approver's review history, the role grant, expiry cleanup and the request sweep. Reviewer and expiry notifications, an audit view and a monitoring dashboard are next.
 
 ## Architecture
 
@@ -49,7 +50,7 @@ flowchart LR
   SPA -- "Bearer token" --> Func
   Func -. "verify token (JWKS)" .-> ApiReg
   Func == "requests, reviews" ==> Cosmos
-  Func == "list, grant, remove expired" ==> Targets
+  Func == "check, grant, extend, remove expired" ==> Targets
   Func --> Storage
   Func -- "logs" --> AppI --> LAW
   Targets -. "audit" .-> Activity
@@ -59,7 +60,7 @@ Thick arrows are calls made as the Function App's managed identity. A diagram wi
 
 | Component | Role |
 |---|---|
-| `client/` (Vue 3, Vite, MSAL browser v5) | Sign-in, resource picker, request form, "My requests", toasts |
+| `client/` (Vue 3, Vite, MSAL browser v5) | Sign-in, resource picker, request form, "My requests" with extensions, approver queue and review history, toasts |
 | `api/` (Azure Functions, Node 22, v4 model) | Validates Entra access tokens, lists resources, stores and reviews requests, grants and removes role assignments, cleanup timer |
 | Cosmos DB for NoSQL (free tier) | One document per request, partitioned by requester |
 | Managed identity | The only Azure identity the API uses: no secrets stored anywhere |
@@ -109,11 +110,11 @@ An extension is its own document (`kind: "extension"`) that follows the same `pe
 
 ### Access expiry
 
-There is no PIM, so assignments are normal Azure role assignments whose description holds the expiry: `jit:v1;expiresAt=<UTC>;requestedBy=<oid>`. The `cleanupExpiredAssignments` timer (`0 */5 * * * *`) scans the role assignments of every subscription the API identity can read and deletes those whose description starts with `jit:` and whose expiry has passed or cannot be read. Other assignments are never touched. Access therefore ends up to 5 minutes after its expiry, and never ends while the job is down: watch for the `JIT cleanup: {...}` summary log.
+There is no PIM, so assignments are normal Azure role assignments whose description holds the expiry: `jit:v1;expiresAt=<UTC>;requestedBy=<oid>`. The `cleanupExpiredAssignments` timer (`0 */5 * * * *`) scans the role assignments of every subscription the API identity can read and deletes those whose description starts with `jit:` and whose expiry has passed or cannot be read, after reading each one again just before deleting it, so an assignment extended since the scan is kept. Other assignments are never touched. Access therefore ends up to 5 minutes after its expiry, and never ends while the job is down: watch for the `JIT cleanup: {...}` summary log.
 
 Right after the cleanup, the same timer sweeps the stored requests (`jit/sweep.js`):
 
-- `approving` for more than 5 minutes (the approval crashed midway): the role assignment is read by its predictable ID, then the request becomes `active` if it exists for the requester, or `pending` again if it does not;
+- `approving` for more than 5 minutes (the approval crashed midway): the role assignment is read by its predictable ID, then the request becomes `active` if it exists for the requester, or `pending` again if it does not. For an extension the assignment always exists, so its end date is compared with the planned end written before the Azure call;
 - `active` past `accessExpiresAt`: `expired` once the role assignment is gone, otherwise left as is for the next run;
 - `pending` past `requestExpiresAt`: `expired`.
 
@@ -130,6 +131,7 @@ Every write is conditional on the document's ETag, so a request changed meanwhil
 | `POST /api/requests/{id}/extend` | `JIT.requester` | Extends one of your `active` grants by `{ hours, justification }`, counted from its current end. Applied at once when it is at most 1 h, the grant's first automatic extension and the access has not ended; otherwise stored `pending` for an approver. At most 2 applied extensions per grant (409 `extension_limit_reached`); the same role assignment is updated, so access never drops |
 | `GET /api/me/requests?continuationToken=…` | `JIT.requester` | The caller's requests, newest first, 20 per page |
 | `GET /api/approvals?continuationToken=…` | `JIT.approver` | Other users' pending requests, oldest first, with requester and justification |
+| `GET /api/approvals/history?filter=all\|approved\|rejected&continuationToken=…` | `JIT.approver` | Requests and extensions the caller reviewed, most recent first, with their current status and rejection reason (automatic rejections included, since they carry the approver who clicked) |
 | `POST /api/approvals/{requesterId}/{id}/reject` | `JIT.approver` | Rejects with an optional `{ reason }`; own requests 403, already reviewed 409 |
 | `POST /api/approvals/{requesterId}/{id}/approve` | `JIT.approver` | Records the approval, creates the role assignment (named after the request), marks the request `active`; rolls back to `pending` if Azure fails (502). Auto-rejects with a reason when the requester already holds the role or today's configuration forbids the grant |
 
@@ -144,6 +146,7 @@ Every write is conditional on the document's ETag, so a request changed meanwhil
 | `App.vue` | Sign in, session restore (`acquireTokenSilent`), app-only sign out (`clearCache`); sidebar layout with Request access, My requests, user and Sign out |
 | `components/AccessPicker.vue` | Subscription → resource group → service selects, role, duration and justification, per-field errors |
 | `components/MyRequests.vue` | The user's requests with status chips, Load more (continuation token), Refresh |
+| `components/ReviewHistory.vue` | The approver's own decisions, filterable by All / Approved / Rejected |
 | `components/Approvals.vue` | Approver queue: confirm-to-approve, inline reject reason, outcome toasts, pending count |
 | `components/ToastStack.vue`, `ui/toasts.js` | Toasts: success and info close after 6 s, errors stay until dismissed |
 | `auth/api.js`, `auth/graph.js` | API calls with an access token; group names from Microsoft Graph |
@@ -174,7 +177,7 @@ Every write is conditional on the document's ETag, so a request changed meanwhil
 ## What you get
 
 - **Requesters**: pick a subscription, resource group or service from what the app can see, choose a role and a duration within its limit, explain why; follow the request in "My requests" (pending, approved, rejected with the reviewer's reason, expired). An active grant shows how many extensions are left and whether one would apply instantly; "Extend" opens an inline form (extra hours and a reason), and asking again for a role already held through the app offers "Extend" from the notification instead.
-- **Approvers**: an "Approvals" view, shown only to `JIT.approver` and with a pending count in the sidebar, lists other people's pending requests oldest first with who asked, what, for how long and why. Approving takes a second confirmation click ("Grant Reader on rg-dev for 2 h to Alex?") because it creates real access; rejecting opens an inline reason field shown to the requester. The card leaves the queue after the action and a toast gives the outcome, including automatic rejections and requests another approver handled first. Extensions carry an "Extension +2 h" label with the current end and the expected new one.
+- **Approvers**: an "Approvals" view, shown only to `JIT.approver` and with a pending count in the sidebar, lists other people's pending requests oldest first with who asked, what, for how long and why. Approving takes a second confirmation click ("Grant Reader on rg-dev for 2 h to Alex?") because it creates real access; rejecting opens an inline reason field shown to the requester. The card leaves the queue after the action and a toast gives the outcome, including automatic rejections and requests another approver handled first. Extensions carry an "Extension +2 h" label with the current end and the expected new one. A "Review history" view lists every request and extension they approved or rejected, newest first, with the outcome, the current status (active, ended) and the reason for rejections.
 - **Operators**: structured logs in Application Insights, for example every removal by the cleanup job:
 
   ```kusto
@@ -185,6 +188,34 @@ Every write is conditional on the document's ETag, so a request changed meanwhil
   ```
 
   and an independent record of every role change in the Activity Log (`Microsoft.Authorization/roleAssignments/write` and `/delete`).
+
+### Known limitations
+
+**Security model**
+- **Self-escalation guard lives in code.** When the subscription that hosts the app is requestable, Contributor on the app's resource group would let a user deploy code that runs as the managed identity. The API refuses requests on that resource group; isolating the app in a non-requestable subscription is the stronger fix ([decision 1](docs/decisions/0001-block-self-escalation-in-code.md)).
+- **Removing an app role is not instant.** `JIT.requester` and `JIT.approver` are read from the access token, so a role removed in Entra ID keeps working until the token expires (about an hour).
+- **Roles are assigned person by person.** On the Entra ID free tier, app roles cannot be assigned to groups.
+
+**Access timing**
+- **Access ends up to 5 minutes late**, at the cleanup's next run, and **never ends while the cleanup is down**. An alert on the `JIT cleanup` log is planned.
+- **The cleanup's re-read narrows a race, it does not close it.** ARM has no conditional delete, so an extension landing in the milliseconds between the re-read and the delete could still be cut.
+
+**Existing access check**
+- **Only the exact role is compared.** Holding Owner does not block a request for Reader: proving that one role includes another means comparing permissions, not IDs. The cost is a redundant grant that an approver still reviews and that expires on its own.
+- **Every submission calls Azure.** If role assignments cannot be read (throttling, outage), requests are refused until Azure answers.
+
+**History and audit**
+- **A failed approval leaves no trace in the reviewer's history.** When Azure refuses the grant, the request goes back to `pending` and its reviewer is cleared; the attempt remains only in the logs (`Role assignment failed…`).
+- **Automatic extensions belong to no approver.** They appear in the requester's "My requests" but in nobody's review history; the planned audit view will list them.
+- **Reviewer lists cost more as data grows.** The approval queue and the review history query across every requester's partition; fine at this scale, a reviewer-partitioned copy fed by the change feed is the next step.
+
+**Minor**
+- **Double-clicking Extend** on a 1-hour extension shows "Already waiting for approval" on the second click even though the first one was applied at once; refreshing shows the real status.
+
+**Still to verify on the real account**
+- Updating the description of an existing role assignment through PUT, which extensions rely on. If Azure refused it, extensions would fail safely (502, or back to `pending`).
+- Detection of a role held through a group.
+- Page size with `ORDER BY` in Cosmos DB (the emulator ignores it).
 
 ## Setup and deployment
 
@@ -304,10 +335,6 @@ npm run build   # client/dist/ (index.html + redirect.html)
 ```bash
 cd api && npm test
 ```
-
-### Known limitation
-
-When the subscription that hosts the app is requestable, Contributor on the app's resource group would let a user deploy code that runs as the managed identity. The API refuses requests on that resource group; isolating the app in a non-requestable subscription is the stronger fix ([decision 1](docs/decisions/0001-block-self-escalation-in-code.md)).
 
 ## Business value
 

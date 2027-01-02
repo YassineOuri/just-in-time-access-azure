@@ -97,3 +97,27 @@ export async function listRequestsDue(status, field, before, container = getRequ
     .fetchAll();
   return resources;
 }
+
+const OUTCOME_CONDITIONS = {
+  all: "",
+  approved: " AND c.status != @rejected",
+  rejected: " AND c.status = @rejected",
+};
+
+export async function listReviewedBy(reviewerId, { outcome, pageSize, continuationToken }, container = getRequestsContainer()) {
+  const condition = OUTCOME_CONDITIONS[outcome];
+  if (condition === undefined) throw new Error(`Unsupported outcome ${outcome}`);
+  const { resources, continuationToken: next } = await container.items
+    .query(
+      {
+        query: `SELECT * FROM c WHERE c.reviewerId = @reviewerId${condition} ORDER BY c.reviewedAt DESC`,
+        parameters: [
+          { name: "@reviewerId", value: reviewerId },
+          { name: "@rejected", value: STATUS.REJECTED },
+        ],
+      },
+      { maxItemCount: pageSize, continuationToken }
+    )
+    .fetchNext();
+  return { items: resources, continuationToken: next ?? null };
+}

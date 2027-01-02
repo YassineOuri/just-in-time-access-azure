@@ -1,6 +1,7 @@
 import { app } from "@azure/functions";
 import { authorized } from "../auth/authorized.js";
 import { ROLES } from "../auth/roles.js";
+import { listReviewHistory } from "../jit/reviewHistory.js";
 import { approveRequest, listForReview, rejectRequest } from "../jit/reviewRequests.js";
 
 async function readOptionalJson(request) {
@@ -20,6 +21,22 @@ app.http("approvals", {
   handler: authorized(
     (request, context, claims) =>
       listForReview({ claims, context, continuationToken: request.query.get("continuationToken") }),
+    { role: ROLES.APPROVER }
+  ),
+});
+
+app.http("reviewHistory", {
+  route: "approvals/history",
+  methods: ["GET"],
+  authLevel: "anonymous",
+  handler: authorized(
+    (request, context, claims) =>
+      listReviewHistory({
+        claims,
+        context,
+        filter: request.query.get("filter") ?? undefined,
+        continuationToken: request.query.get("continuationToken"),
+      }),
     { role: ROLES.APPROVER }
   ),
 });
