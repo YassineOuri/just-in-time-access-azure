@@ -27,6 +27,17 @@ Chosen: **Azure**, because roles granted outside the app matter as much as our o
 - **If Azure cannot be read, the request is refused** (502 `assignment_check_failed`), consistent with failing closed on misconfiguration.
 - The 409 `already_assigned` says where the access comes from (`jit`, `direct`, `inherited`, `group`); for one of our own grants it also returns its end and its request ID, so the UI can offer to extend it. A permanent source wins over a JIT grant, since extending something that never ends is pointless.
 
+### Observed after deployment: role assignment lists are eventually consistent
+
+A developer re-requested the same Reader role 98 seconds after it was approved and the request was accepted; a few minutes later the same check, same code, refused it with `source: "jit"`. A direct read of an assignment by name sees it at once, but `listForScope` with `assignedTo()` catches up later.
+
+| Option | Effect |
+|---|---|
+| Also check our own `active` grants in Cosmos DB first | Closes the gap for grants made by the app; Cosmos is already on the submission path, so no new failure mode |
+| **Accept the gap** | A duplicate submitted in the first minutes after an approval reaches the queue; approval rejects it automatically (`RoleAssignmentExists`) |
+
+Chosen: **accept the gap** for now, recorded under the README's known limitations. Roles granted outside the app are rarely minutes old, so the Azure check stays reliable for the cases only it can see.
+
 ## Decision 2: extend a grant instead of requesting it again
 
 An extension moves the end date of the **same** Azure role assignment: a PUT on the name the grant already has (its request ID) with a new `expiresAt` in the description. Access never drops, and the cleanup job, which reads the description, follows the new date without any change. Creating a second assignment is impossible anyway (`RoleAssignmentExists`).

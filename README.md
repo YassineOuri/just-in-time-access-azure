@@ -203,6 +203,7 @@ Every write is conditional on the document's ETag, so a request changed meanwhil
 **Existing access check**
 - **Only the exact role is compared.** Holding Owner does not block a request for Reader: proving that one role includes another means comparing permissions, not IDs. The cost is a redundant grant that an approver still reviews and that expires on its own.
 - **Every submission calls Azure.** If role assignments cannot be read (throttling, outage), requests are refused until Azure answers.
+- **A grant approved in the last minutes may not be detected yet.** Listing role assignments in ARM is eventually consistent: observed in production, a developer re-requesting the same role 98 seconds after approval was accepted, and the same check refused it a few minutes later. The duplicate still cannot be granted (approval rejects it automatically with "Already assigned"), so the cost is a wasted review. Checking our own active grants in Cosmos DB first would close it; not done for now.
 
 **History and audit**
 - **A failed approval leaves no trace in the reviewer's history.** When Azure refuses the grant, the request goes back to `pending` and its reviewer is cleared; the attempt remains only in the logs (`Role assignment failed…`).
