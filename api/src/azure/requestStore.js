@@ -1,6 +1,17 @@
 import { getRequestsContainer } from "./cosmos.js";
 import { KIND, STATUS } from "../jit/accessRequest.js";
 
+const MAX_EMPTY_PAGES = 10;
+
+export async function nextPage(iterator) {
+  for (let attempt = 1; ; attempt++) {
+    const { resources = [], continuationToken } = await iterator.fetchNext();
+    if (resources.length || !iterator.hasMoreResults() || attempt === MAX_EMPTY_PAGES) {
+      return { items: resources, continuationToken: continuationToken ?? null };
+    }
+  }
+}
+
 export async function saveRequest(request, container = getRequestsContainer()) {
   const { resource, etag } = await container.items.create(request);
   return { request: resource, etag };
@@ -40,16 +51,15 @@ export async function findPendingRequests(requesterId, container = getRequestsCo
 }
 
 export async function listRequestsByRequester(requesterId, { pageSize, continuationToken }, container = getRequestsContainer()) {
-  const { resources, continuationToken: next } = await container.items
-    .query(
+  return nextPage(
+    container.items.query(
       {
         query: "SELECT * FROM c WHERE c.requesterId = @requesterId ORDER BY c.createdAt DESC",
         parameters: [{ name: "@requesterId", value: requesterId }],
       },
       { partitionKey: requesterId, maxItemCount: pageSize, continuationToken }
     )
-    .fetchNext();
-  return { items: resources, continuationToken: next ?? null };
+  );
 }
 
 export async function getRequest(id, requesterId, container = getRequestsContainer()) {
@@ -65,8 +75,8 @@ export async function replaceRequest(request, etag, container = getRequestsConta
 }
 
 export async function listPendingForReviewer(reviewerId, now, { pageSize, continuationToken }, container = getRequestsContainer()) {
-  const { resources, continuationToken: next } = await container.items
-    .query(
+  return nextPage(
+    container.items.query(
       {
         query:
           "SELECT * FROM c WHERE c.status = @status AND c.requesterId != @reviewerId AND c.requestExpiresAt > @now ORDER BY c.createdAt ASC",
@@ -78,8 +88,7 @@ export async function listPendingForReviewer(reviewerId, now, { pageSize, contin
       },
       { maxItemCount: pageSize, continuationToken }
     )
-    .fetchNext();
-  return { items: resources, continuationToken: next ?? null };
+  );
 }
 
 const DUE_FIELDS = new Set(["reviewedAt", "accessExpiresAt", "requestExpiresAt"]);
@@ -107,8 +116,8 @@ const OUTCOME_CONDITIONS = {
 export async function listReviewedBy(reviewerId, { outcome, pageSize, continuationToken }, container = getRequestsContainer()) {
   const condition = OUTCOME_CONDITIONS[outcome];
   if (condition === undefined) throw new Error(`Unsupported outcome ${outcome}`);
-  const { resources, continuationToken: next } = await container.items
-    .query(
+  return nextPage(
+    container.items.query(
       {
         query: `SELECT * FROM c WHERE c.reviewerId = @reviewerId${condition} ORDER BY c.reviewedAt DESC`,
         parameters: [
@@ -118,6 +127,5 @@ export async function listReviewedBy(reviewerId, { outcome, pageSize, continuati
       },
       { maxItemCount: pageSize, continuationToken }
     )
-    .fetchNext();
-  return { items: resources, continuationToken: next ?? null };
+  );
 }
